@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VELORENT — Drive Your Dreams | Android App Download</title>
+  <meta name="description" content="Download the official Velorent Android app. Rent cars daily or hourly, or list your own vehicle as a host in a sleek dark-mode experience." />
+  <style>
+    :root {
+      --bg-primary: #0A0E1A;
+      --bg-secondary: #111827;
+      --bg-card: #1A2235;
+      --bg-input: #151E2E;
+      --border: #253040;
+      --neon-blue: #00B4FF;
+      --neon-cyan: #00E5FF;
+      --neon-purple: #7C4DFF;
+      --success: #00E676;
+      --text-primary: #FFFFFF;
+      --text-secondary: #B0BEC5;
+      --text-muted: #78909C;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      line-height: 1.6;
+      min-height: 100vh;
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    /* Animated Ambient Background */
+    .bg-canvas {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .bg-grid {
+      position: absolute;
+      inset: -40px;
+      background-image:
+        linear-gradient(to right, rgba(37, 48, 64, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(37, 48, 64, 0.25) 1px, transparent 1px);
+      background-size: 56px 56px;
+      mask-image: radial-gradient(circle at 50% 30%, black 20%, transparent 75%);
+      animation: gridDrift 24s linear infinite;
+    }
+
+    .orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(80px);
+      opacity: 0.42;
+      will-change: transform;
+    }
+
+    .orb-1 {
+      width: 420px;
+      height: 420px;
+      background: radial-gradient(circle, var(--neon-blue), transparent 70%);
+      top: -120px;
+      left: -80px;
+      animation: floatOrb1 14s ease-in-out infinite alternate;
+    }
+
+    .orb-2 {
+      width: 460px;
+      height: 460px;
+      background: radial-gradient(circle, var(--neon-purple), transparent 70%);
+      top: 80px;
+      right: -120px;
+      animation: floatOrb2 16s ease-in-out infinite alternate;
+    }
+
+    .orb-3 {
+      width: 340px;
+      height: 340px;
+      background: radial-gradient(circle, var(--neon-cyan), transparent 70%);
+      bottom: -100px;
+      left: 35%;
+      opacity: 0.22;
+      animation: floatOrb1 18s ease-in-out infinite alternate-reverse;
+    }
+
+    @keyframes gridDrift {
+      from { transform: translateY(0); }
+      to { transform: translateY(56px); }
+    }
+
+    @keyframes floatOrb1 {
+      0% { transform: translate(0, 0) scale(1); }
+      100% { transform: translate(60px, 45px) scale(1.12); }
+    }
+
+    @keyframes floatOrb2 {
+      0% { transform: translate(0, 0) scale(1); }
+      100% { transform: translate(-70px, 60px) scale(1.15); }
+    }
+
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* Sticky Glass Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      background: rgba(10, 14, 26, 0.72);
+      border-bottom: 1px solid rgba(37, 48, 64, 0.8);
+      animation: fadeDown 0.6s ease-out;
+    }
+
+    .header-inner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 18px 0;
+    }
+
+    .brand {
+      font-size: 26px;
+      font-weight: 900;
+      letter-spacing: 1.5px;
+      text-decoration: none;
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .brand span {
+      color: var(--neon-blue);
+      text-shadow: 0 0 18px rgba(0, 180, 255, 0.45);
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 22px;
+      align-items: center;
+    }
+
+    .nav-links a {
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+      position: relative;
+      transition: color 0.2s;
+    }
+
+    .nav-links a::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      bottom: -4px;
+      width: 0;
+      height: 2px;
+      background: linear-gradient(90deg, var(--neon-blue), var(--neon-purple));
+      transition: width 0.25s ease;
+    }
+
+    .nav-links a:hover {
+      color: var(--text-primary);
+    }
+
+    .nav-links a:hover::after {
+      width: 100%;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 48px;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 42px;
+      align-items: center;
+    }
+
+    @media (max-width: 860px) {
+      .hero {
+        grid-template-columns: 1fr;
+        padding: 40px 0 32px;
+      }
+      .nav-links .hide-mobile {
+        display: none;
+      }
+    }
+
+    .hero-stagger > * {
+      opacity: 0;
+      transform: translateY(20px);
+      animation: heroFadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .hero-stagger > *:nth-child(1) { animation-delay: 0.05s; }
+    .hero-stagger > *:nth-child(2) { animation-delay: 0.15s; }
+    .hero-stagger > *:nth-child(3) { animation-delay: 0.25s; }
+    .hero-stagger > *:nth-child(4) { animation-delay: 0.35s; }
+    .hero-stagger > *:nth-child(5) { animation-delay: 0.45s; }
+
+    @keyframes fadeDown {
+      from { opacity: 0; transform: translateY(-12px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes heroFadeUp {
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(0, 230, 118, 0.12);
+      border: 1px solid rgba(0, 230, 118, 0.65);
+      color: var(--success);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--success);
+      box-shadow: 0 0 0 0 rgba(0, 230, 118, 0.7);
+      animation: pulseRing 2s infinite;
+    }
+
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(0, 230, 118, 0.75); }
+      70% { box-shadow: 0 0 0 9px rgba(0, 230, 118, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(0, 230, 118, 0); }
+    }
+
+    h1 {
+      font-size: clamp(32px, 5vw, 50px);
+      line-height: 1.13;
+      margin-bottom: 18px;
+      letter-spacing: -0.5px;
+    }
+
+    h1 .accent {
+      background: linear-gradient(120deg, var(--neon-blue), var(--neon-cyan), var(--neon-purple));
+      background-size: 200% auto;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: gradientShift 5s ease infinite;
+    }
+
+    @keyframes gradientShift {
+      0% { background-position: 0% center; }
+      50% { background-position: 100% center; }
+      100% { background-position: 0% center; }
+    }
+
+    .subtitle {
+      color: var(--text-secondary);
+      font-size: 16px;
+      margin-bottom: 28px;
+      max-width: 540px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+    }
+
+    /* Animated Shimmer Primary Button */
+    .btn-primary {
+      position: relative;
+      overflow: hidden;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: linear-gradient(135deg, var(--neon-blue), var(--neon-purple));
+      color: #FFFFFF;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 15px;
+      padding: 14px 28px;
+      border-radius: 14px;
+      box-shadow: 0 10px 28px rgba(0, 180, 255, 0.3);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .btn-primary::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -120%;
+      width: 60%;
+      height: 100%;
+      background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+      transform: skewX(-20deg);
+      animation: btnShine 3.6s ease-in-out infinite;
+    }
+
+    @keyframes btnShine {
+      0%, 60% { left: -120%; }
+      100% { left: 160%; }
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-3px) scale(1.02);
+      box-shadow: 0 14px 34px rgba(0, 180, 255, 0.45);
+    }
+
+    .btn-outline {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--border);
+      background: rgba(26, 34, 53, 0.8);
+      color: var(--text-primary);
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 14px;
+      padding: 13px 20px;
+      border-radius: 14px;
+      transition: border-color 0.2s, transform 0.2s, background 0.2s;
+    }
+
+    .btn-outline:hover {
+      border-color: var(--neon-blue);
+      background: var(--bg-card);
+      transform: translateY(-2px);
+    }
+
+    .meta-note {
+      margin-top: 14px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    /* Floating Interactive Phone Mockup */
+    .phone-wrap {
+      perspective: 1000px;
+      opacity: 0;
+      transform: translateY(24px);
+      animation: heroFadeUp 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.25s forwards;
+    }
+
+    .phone-card {
+      background: linear-gradient(160deg, rgba(26, 34, 53, 0.95), rgba(17, 24, 39, 0.98));
+      border: 1px solid rgba(0, 180, 255, 0.28);
+      border-radius: 26px;
+      padding: 22px;
+      box-shadow:
+        0 24px 60px rgba(0, 0, 0, 0.55),
+        0 0 40px rgba(0, 180, 255, 0.12);
+      animation: phoneFloat 5.5s ease-in-out infinite;
+      transition: transform 0.25s ease;
+    }
+
+    @keyframes phoneFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-10px); }
+    }
+
+    .phone-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--neon-blue);
+      background: var(--bg-input);
+      border: 1px solid var(--neon-blue);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .screen-tabs {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 14px;
+      background: var(--bg-input);
+      padding: 4px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+    }
+
+    .screen-tab {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 6px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: all 0.25s ease;
+    }
+
+    .screen-tab.active {
+      background: linear-gradient(135deg, var(--neon-blue), var(--neon-purple));
+      color: #FFFFFF;
+      box-shadow: 0 4px 12px rgba(0, 180, 255, 0.25);
+    }
+
+    .screen-panel {
+      display: none;
+      animation: panelFade 0.35s ease;
+    }
+
+    .screen-panel.active {
+      display: block;
+    }
+
+    @keyframes panelFade {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .car-preview {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 15px;
+      margin-bottom: 10px;
+      transition: border-color 0.2s, transform 0.2s;
+    }
+
+    .car-preview:hover {
+      border-color: var(--neon-blue);
+      transform: translateX(3px);
+    }
+
+    .car-title {
+      font-weight: 700;
+      font-size: 15px;
+      margin-bottom: 3px;
+    }
+
+    .car-meta {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+    }
+
+    .car-price {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      color: var(--neon-blue);
+      font-size: 14px;
+    }
+
+    .status-chip {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--success);
+      background: rgba(0, 230, 118, 0.14);
+      border: 1px solid rgba(0, 230, 118, 0.5);
+      padding: 2px 8px;
+      border-radius: 8px;
+    }
+
+    /* Sections & Scroll Reveal */
+    .section {
+      padding: 44px 0;
+    }
+
+    .section-title {
+      font-size: 26px;
+      margin-bottom: 8px;
+    }
+
+    .section-sub {
+      color: var(--text-muted);
+      font-size: 14px;
+      margin-bottom: 24px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+    }
+
+    @media (max-width: 820px) {
+      .grid-3 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card {
+      background: rgba(26, 34, 53, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 22px;
+      transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .card:hover {
+      transform: translateY(-5px);
+      border-color: rgba(0, 180, 255, 0.55);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    .icon-box {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: rgba(0, 180, 255, 0.12);
+      border: 1px solid rgba(0, 180, 255, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      margin-bottom: 14px;
+    }
+
+    .card h3 {
+      font-size: 17px;
+      margin-bottom: 8px;
+      color: var(--text-primary);
+    }
+
+    .card p {
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+
+    .step-num {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--neon-blue), var(--neon-purple));
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      margin-bottom: 12px;
+      box-shadow: 0 6px 16px rgba(0, 180, 255, 0.25);
+    }
+
+    /* Scroll reveal utility */
+    .reveal {
+      opacity: 0;
+      transform: translateY(24px);
+      transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1), transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .reveal.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Toast feedback */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: var(--bg-card);
+      border: 1px solid var(--neon-blue);
+      color: var(--text-primary);
+      padding: 14px 18px;
+      border-radius: 14px;
+      font-size: 13px;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+      transform: translateY(16px);
+      pointer-events: none;
+      transition: all 0.3s ease;
+      z-index: 50;
+      max-width: 320px;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0;
+      margin-top: 28px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    footer a {
+      color: var(--text-secondary);
+      text-decoration: none;
+    }
+
+    footer a:hover {
+      color: var(--neon-blue);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+      .reveal {
+        opacity: 1;
+        transform: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-canvas" aria-hidden="true">
+    <div class="bg-grid"></div>
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <header>
+    <div class="container header-inner">
+      <a class="brand" href="#">VELO<span>RENT</span></a>
+      <nav class="nav-links">
+        <a href="#features" class="hide-mobile">Features</a>
+        <a href="#install" class="hide-mobile">How to Install</a>
+        <a href="./privacy.html">Privacy</a>
+        <a id="githubNavLink" href="https://github.com" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero-stagger">
+        <div class="badge"><span class="pulse-dot"></span> Official Android APK • v1.0.0</div>
+        <h1>Rent &amp; Host Vehicles in <span class="accent">Sleek Dark Mode</span></h1>
+        <p class="subtitle">
+          Browse sedans, SUVs, luxury rides, and EVs with live availability, daily &amp; hourly pricing,
+          instant booking confirmation, and Host Mode to earn from your own car.
+        </p>
+        <div class="cta-row">
+          <a class="btn-primary" id="downloadBtn" href="./velorent-v1.0.0.apk" download>
+            ⬇ Download Velorent APK
+          </a>
+          <a class="btn-outline" href="#install">Install Guide</a>
+        </div>
+        <p class="meta-note">Android 7.0+ (API 24) • Signed Release APK • Free Direct Download</p>
+      </div>
+
+      <div class="phone-wrap">
+        <div class="phone-card" id="phoneCard">
+          <div class="phone-header">
+            <div>
+              <div style="font-size: 11px; color: var(--text-muted); letter-spacing: 0.5px;">INTERACTIVE PREVIEW</div>
+              <div style="font-weight: 700; font-size: 16px;">Velorent App</div>
+            </div>
+            <span class="pill"><span class="pulse-dot"></span> DARK UI</span>
+          </div>
+
+          <div class="screen-tabs" role="tablist">
+            <button class="screen-tab active" data-tab="fleet" type="button">Fleet</button>
+            <button class="screen-tab" data-tab="booking" type="button">Booking</button>
+            <button class="screen-tab" data-tab="host" type="button">Host Mode</button>
+          </div>
+
+          <div class="screen-panel active" id="panel-fleet">
+            <div class="car-preview">
+              <div class="car-title">Tata Nexon EV</div>
+              <div class="car-meta">Electric • 5 Seats • Auto • Pune</div>
+              <div class="car-price">
+                <span>₹1,600 / day</span>
+                <span class="status-chip">Available</span>
+              </div>
+            </div>
+            <div class="car-preview" style="margin-bottom: 0;">
+              <div class="car-title">Hyundai Creta</div>
+              <div class="car-meta">SUV • Diesel • Auto • Delhi</div>
+              <div class="car-price">
+                <span>₹1,800 / day</span>
+                <span class="status-chip">Available</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="screen-panel" id="panel-booking">
+            <div class="car-preview">
+              <div class="car-title">Daily &amp; Hourly Checkout</div>
+              <div class="car-meta">Pick-up Date • GST (18%) • UPI / Card / Wallet</div>
+              <div class="car-price">
+                <span>Total: ₹1,888</span>
+                <span class="status-chip">Instant Lock</span>
+              </div>
+            </div>
+            <div class="car-preview" style="margin-bottom: 0;">
+              <div class="car-title">My Trips &amp; Cancel Anytime</div>
+              <div class="car-meta">Cancel confirmed bookings with one tap</div>
+              <div class="car-price">
+                <span>Live Sync</span>
+                <span class="status-chip">Confirmed</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="screen-panel" id="panel-host">
+            <div class="car-preview">
+              <div class="car-title">List Your Vehicle in Seconds</div>
+              <div class="car-meta">Set daily &amp; hourly rates, fuel, seats, city &amp; photo</div>
+              <div class="car-price">
+                <span>Pause / Delete</span>
+                <span class="status-chip">Host Ready</span>
+              </div>
+            </div>
+            <div class="car-preview" style="margin-bottom: 0;">
+              <div class="car-title">Manage Availability</div>
+              <div class="car-meta">Toggle availability live without deleting listings</div>
+              <div class="car-price">
+                <span>100% Control</span>
+                <span class="status-chip">Active</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <h2 class="section-title reveal">Everything End-to-End</h2>
+      <p class="section-sub reveal">Designed from the ground up with a high-contrast midnight-blue dark theme.</p>
+      <div class="grid-3">
+        <div class="card reveal">
+          <div class="icon-box">⚡</div>
+          <h3>Daily &amp; Hourly Rentals</h3>
+          <p>Switch between dark-themed calendar date pickers and hourly steppers with automatic 18% GST calculation.</p>
+        </div>
+        <div class="card reveal">
+          <div class="icon-box">🔑</div>
+          <h3>Renter &amp; Host Modes</h3>
+          <p>Book rides, cancel active trips anytime, or switch to Host Mode to publish, pause, and manage your own vehicles.</p>
+        </div>
+        <div class="card reveal">
+          <div class="icon-box">🛡️</div>
+          <h3>Secure Cloud Backend</h3>
+          <p>Powered by JWT sessions, bcrypt password hashing, atomic double-booking prevention, and HTTPS transport.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="section">
+      <h2 class="section-title reveal">How to Install on Android</h2>
+      <p class="section-sub reveal">Takes less than 30 seconds on any Android 7.0+ phone.</p>
+      <div class="grid-3">
+        <div class="card reveal">
+          <div class="step-num">1</div>
+          <h3>Download the APK</h3>
+          <p>Tap <strong>Download Velorent APK</strong> above on your phone to download <code>velorent-v1.0.0.apk</code>.</p>
+        </div>
+        <div class="card reveal">
+          <div class="step-num">2</div>
+          <h3>Allow Browser Installs</h3>
+          <p>When Android asks, tap <strong>Settings</strong> and toggle on <strong>Allow from this source</strong> for your browser.</p>
+        </div>
+        <div class="card reveal">
+          <div class="step-num">3</div>
+          <h3>Install &amp; Drive</h3>
+          <p>Tap <strong>Install</strong>, open Velorent, sign up in dark mode, and book or host vehicles immediately.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <div>© 2026 Velorent • Built for Android</div>
+      <div>
+        <a href="./privacy.html">Privacy Policy</a>
+      </div>
+    </footer>
+  </main>
+
+  <div class="toast" id="downloadToast">
+    Starting download… After it finishes, tap the APK notification and allow browser installs if prompted.
+  </div>
+
+  <script>
+    // Auto-detect GitHub username & repo when hosted on GitHub Pages (<user>.github.io/<repo>/)
+    (function () {
+      const host = window.location.hostname;
+      const parts = window.location.pathname.split("/").filter(Boolean);
+      const ghLink = document.getElementById("githubNavLink");
+      if (host.endsWith(".github.io") && parts.length > 0) {
+        const user = host.split(".")[0];
+        const repo = parts[0];
+        ghLink.href = "https://github.com/" + user + "/" + repo;
+      }
+    })();
+
+    // Interactive Phone Preview Tabs + Auto-Cycle
+    const tabs = Array.from(document.querySelectorAll(".screen-tab"));
+    const panels = Array.from(document.querySelectorAll(".screen-panel"));
+    let activeIdx = 0;
+    let userInteracted = false;
+
+    function selectTab(idx) {
+      activeIdx = idx;
+      const target = tabs[idx].dataset.tab;
+      tabs.forEach((t, i) => t.classList.toggle("active", i === idx));
+      panels.forEach((p) => p.classList.toggle("active", p.id === "panel-" + target));
+    }
+
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener("click", () => {
+        userInteracted = true;
+        selectTab(idx);
+      });
+    });
+
+    setInterval(() => {
+      if (!userInteracted) {
+        selectTab((activeIdx + 1) % tabs.length);
+      }
+    }, 4000);
+
+    // Subtle 3D tilt on desktop mouse move
+    const phoneCard = document.getElementById("phoneCard");
+    if (window.matchMedia("(pointer: fine)").matches) {
+      phoneCard.addEventListener("mousemove", (e) => {
+        const rect = phoneCard.getBoundingClientRect();
+        const x = (e.clientX - rect.left) / rect.width - 0.5;
+        const y = (e.clientY - rect.top) / rect.height - 0.5;
+        phoneCard.style.animation = "none";
+        phoneCard.style.transform = `rotateY(${x * 10}deg) rotateX(${-y * 10}deg)`;
+      });
+      phoneCard.addEventListener("mouseleave", () => {
+        phoneCard.style.transform = "";
+        phoneCard.style.animation = "phoneFloat 5.5s ease-in-out infinite";
+      });
+    }
+
+    // Scroll Reveal Animations
+    const revealEls = document.querySelectorAll(".reveal");
+    if ("IntersectionObserver" in window) {
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach((entry, i) => {
+          if (entry.isIntersecting) {
+            setTimeout(() => entry.target.classList.add("visible"), i * 90);
+            observer.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0.14 });
+      revealEls.forEach((el) => observer.observe(el));
+    } else {
+      revealEls.forEach((el) => el.classList.add("visible"));
+    }
+
+    // Download Toast Feedback
+    const downloadBtn = document.getElementById("downloadBtn");
+    const toast = document.getElementById("downloadToast");
+    downloadBtn.addEventListener("click", () => {
+      toast.classList.add("show");
+      setTimeout(() => toast.classList.remove("show"), 4500);
+    });
+  </script>
+</body>
+</html>

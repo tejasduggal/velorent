@@ -1,0 +1,614 @@
+/**
+ * Velorent Backend – Express + MongoDB REST API
+ * ----------------------------------------------------------
+ * Health:
+ *   GET   /                         – service metadata
+ *   GET   /health                   – readiness + MongoDB status
+ *
+ * Auth:
+ *   POST  /api/auth/signup          – register user & return JWT
+ *   POST  /api/auth/login           – authenticate & return JWT
+ *   POST  /api/auth/forgot-password – reset password (email + phone verification)
+ *   GET   /api/auth/me              – current user profile (auth)
+ *   PUT   /api/auth/me              – update name/phone (auth)
+ *
+ * Vehicles:
+ *   GET    /api/vehicles            – list vehicles (?category=&city=&q=&includeBooked=true)
+ *   GET    /api/vehicles/host/mine  – host's own listings (auth)
+ *   GET    /api/vehicles/:id        – single vehicle details
+ *   POST   /api/vehicles            – create listing (auth)
+ *   PATCH  /api/vehicles/:id/toggle – toggle availability (auth, owner only)
+ *   DELETE /api/vehicles/:id        – delete listing (auth, owner only)
+ *
+ * Bookings:
+ *   POST  /api/bookings             – create booking atomically (auth)
+ *   GET   /api/bookings/user        – user's bookings (auth)
+ *   PATCH /api/bookings/:id/cancel  – cancel booking & release vehicle (auth)
+ */
+
+require("dotenv").config();
+const express = require("express");
+const mongoose = require("mongoose");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const cors = require("cors");
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+const JWT_SECRET = process.env.JWT_SECRET || "velorent_dev_secret_change_in_prod";
+const MONGO_URI = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/velorent";
+const CORS_ORIGIN = process.env.CORS_ORIGIN || "*";
+
+if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
+  console.warn("⚠️  WARNING: JWT_SECRET is not set in production environment!");
+}
+
+// ── Middleware ────────────────────────────────────────────────────────────────
+app.use(cors({
+  origin: CORS_ORIGIN === "*" ? "*" : CORS_ORIGIN.split(",").map((s) => s.trim())
+}));
+app.use(express.json({ limit: "1mb" }));
+
+// ── Schemas & Models ──────────────────────────────────────────────────────────
+const userSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  phone: { type: String, required: true, trim: true },
+  password: { type: String, required: true },
+  createdAt: { type: Date, default: Date.now }
+});
+const User = mongoose.models.User || mongoose.model("User", userSchema);
+
+const CATEGORY_DEFAULT_IMAGES = {
+  Compact: "https://images.unsplash.com/photo-1541899481282-d53bffe3c35d?auto=format&fit=crop&w=900&q=80",
+  SUV: "https://images.unsplash.com/photo-1519641471654-76ce0107ad1b?auto=format&fit=crop&w=900&q=80",
+  Sedan: "https://images.unsplash.com/photo-1555215695-3004980ad54e?auto=format&fit=crop&w=900&q=80",
+  Electric: "https://images.unsplash.com/photo-1560958089-b8a1929cea89?auto=format&fit=crop&w=900&q=80",
+  Luxury: "https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=900&q=80"
+};
+
+const vehicleSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true },
+  model: { type: String, required: true, trim: true },
+  category: {
+    type: String,
+    required: true,
+    enum: ["Sedan", "SUV", "Luxury", "Compact", "Electric"]
+  },
+  fuelType: { type: String, default: "Petrol", trim: true },
+  seats: { type: Number, default: 5, min: 1, max: 16 },
+  transmission: { type: String, default: "Manual", trim: true },
+  mileage: { type: String, default: "N/A", trim: true },
+  year: { type: Number, default: 2023 },
+  city: { type: String, required: true, trim: true },
+  description: { type: String, default: "", trim: true },
+  pricePerDay: { type: Number, required: true, min: 1 },
+  pricePerHour: { type: Number, default: 0, min: 0 },
+  imageUrl: { type: String, default: "", trim: true },
+  isAvailable: { type: Boolean, default: true },
+  hostId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  createdAt: { type: Date, default: Date.now }
+});
+const Vehicle = mongoose.models.Vehicle || mongoose.model("Vehicle", vehicleSchema);
+
+const bookingSchema = new mongoose.Schema({
+  vehicleId: { type: mongoose.Schema.Types.ObjectId, ref: "Vehicle", required: true },
+  vehicleName: { type: String, trim: true },
+  vehicleCategory: { type: String, trim: true },
+  vehicleCity: { type: String, trim: true },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  durationType: { type: String, enum: ["daily", "hourly"], required: true },
+  pickupDate: { type: String, required: true, trim: true },
+  dropoffDate: { type: String, required: true, trim: true },
+  totalAmount: { type: Number, required: true, min: 1 },
+  paymentMethod: { type: String, default: "UPI", trim: true },
+  status: { type: String, enum: ["confirmed", "cancelled"], default: "confirmed" },
+  createdAt: { type: Date, default: Date.now }
+});
+const Booking = mongoose.models.Booking || mongoose.model("Booking", bookingSchema);
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function isValidEmail(email) {
+  return typeof email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+}
+
+function isValidObjectId(id) {
+  return mongoose.Types.ObjectId.isValid(id);
+}
+
+function signToken(user) {
+  return jwt.sign({ id: user._id.toString(), email: user.email }, JWT_SECRET, {
+    expiresIn: "30d"
+  });
+}
+
+function sanitizeUser(user, token) {
+  const payload = {
+    _id: user._id,
+    name: user.name,
+    email: user.email,
+    phone: user.phone
+  };
+  if (token) payload.token = token;
+  return payload;
+}
+
+function authMiddleware(req, res, next) {
+  const authHeader = req.headers["authorization"];
+  if (!authHeader) {
+    return res.status(401).json({ success: false, message: "No token provided" });
+  }
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : authHeader.trim();
+  if (!token) {
+    return res.status(401).json({ success: false, message: "No token provided" });
+  }
+  try {
+    req.user = jwt.verify(token, JWT_SECRET);
+    next();
+  } catch (err) {
+    return res.status(401).json({ success: false, message: "Invalid or expired token" });
+  }
+}
+
+// ── Health Routes ─────────────────────────────────────────────────────────────
+app.get("/", (req, res) => {
+  res.json({ ok: true, service: "velorent-api", version: "1.1.0" });
+});
+
+app.get("/health", (req, res) => {
+  const states = ["disconnected", "connected", "connecting", "disconnecting"];
+  const dbState = states[mongoose.connection.readyState] || "unknown";
+  res.json({ ok: true, service: "velorent-api", dbState });
+});
+
+// ── Auth Routes ───────────────────────────────────────────────────────────────
+app.post("/api/auth/signup", async (req, res) => {
+  try {
+    const { name, email, phone, password } = req.body || {};
+    if (!name || !email || !phone || !password) {
+      return res.status(400).json({ success: false, message: "All fields are required" });
+    }
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ success: false, message: "Invalid email address" });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ success: false, message: "Password must be at least 6 characters" });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const existing = await User.findOne({ email: normalizedEmail });
+    if (existing) {
+      return res.status(409).json({ success: false, message: "Email already registered" });
+    }
+
+    const hashed = await bcrypt.hash(String(password), 10);
+    const user = await User.create({
+      name: name.trim(),
+      email: normalizedEmail,
+      phone: phone.trim(),
+      password: hashed
+    });
+    const token = signToken(user);
+    res.status(201).json({ success: true, user: sanitizeUser(user, token) });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/auth/login", async (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ success: false, message: "Email and password required" });
+    }
+
+    const user = await User.findOne({ email: String(email).trim().toLowerCase() });
+    if (!user) {
+      return res.status(404).json({ success: false, message: "No account found with that email" });
+    }
+
+    const match = await bcrypt.compare(String(password), user.password);
+    if (!match) {
+      return res.status(401).json({ success: false, message: "Incorrect password" });
+    }
+
+    const token = signToken(user);
+    res.json({ success: true, user: sanitizeUser(user, token) });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/auth/forgot-password", async (req, res) => {
+  try {
+    const { email, phone, newPassword } = req.body || {};
+    if (!email || !phone || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "Email, phone number, and new password are required"
+      });
+    }
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be at least 6 characters"
+      });
+    }
+
+    const user = await User.findOne({ email: String(email).trim().toLowerCase() });
+    if (!user || user.phone.trim() !== String(phone).trim()) {
+      return res.status(404).json({
+        success: false,
+        message: "Email and phone number do not match any account"
+      });
+    }
+
+    user.password = await bcrypt.hash(String(newPassword), 10);
+    await user.save();
+    res.json({ success: true, message: "Password updated successfully. Please log in." });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get("/api/auth/me", authMiddleware, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select("-password");
+    if (!user) return res.status(404).json({ success: false, message: "User not found" });
+    res.json({ success: true, user: sanitizeUser(user) });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.put("/api/auth/me", authMiddleware, async (req, res) => {
+  try {
+    const { name, phone } = req.body || {};
+    if (!name || !phone) {
+      return res.status(400).json({ success: false, message: "Name and phone are required" });
+    }
+    const user = await User.findByIdAndUpdate(
+      req.user.id,
+      { name: String(name).trim(), phone: String(phone).trim() },
+      { new: true }
+    ).select("-password");
+    if (!user) return res.status(404).json({ success: false, message: "User not found" });
+    res.json({ success: true, user: sanitizeUser(user) });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ── Vehicle Routes ────────────────────────────────────────────────────────────
+app.get("/api/vehicles", async (req, res) => {
+  try {
+    const filter = {};
+    if (req.query.includeBooked !== "true") {
+      filter.isAvailable = true;
+    }
+    if (req.query.category && req.query.category !== "All") {
+      filter.category = req.query.category;
+    }
+    if (req.query.city) {
+      filter.city = new RegExp(String(req.query.city).trim(), "i");
+    }
+    if (req.query.q) {
+      const regex = new RegExp(String(req.query.q).trim(), "i");
+      filter.$or = [{ name: regex }, { model: regex }, { city: regex }, { category: regex }];
+    }
+
+    const vehicles = await Vehicle.find(filter).sort({ createdAt: -1 });
+    res.json({ success: true, vehicles });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get("/api/vehicles/host/mine", authMiddleware, async (req, res) => {
+  try {
+    const vehicles = await Vehicle.find({ hostId: req.user.id }).sort({ createdAt: -1 });
+    res.json({ success: true, vehicles });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get("/api/vehicles/:id", async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid vehicle ID" });
+    }
+    const vehicle = await Vehicle.findById(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, message: "Vehicle not found" });
+    res.json({ success: true, vehicle });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/vehicles", authMiddleware, async (req, res) => {
+  try {
+    const {
+      name, model, category, fuelType, seats, transmission,
+      mileage, year, city, description, pricePerDay, pricePerHour, imageUrl
+    } = req.body || {};
+
+    if (!name || !model || !category || !city || !pricePerDay) {
+      return res.status(400).json({ success: false, message: "Required fields missing" });
+    }
+
+    const parsedDay = Number(pricePerDay);
+    const parsedHour = Number(pricePerHour || 0);
+    if (!Number.isFinite(parsedDay) || parsedDay <= 0) {
+      return res.status(400).json({ success: false, message: "Price per day must be greater than 0" });
+    }
+
+    const resolvedImage = (imageUrl && String(imageUrl).trim()) || CATEGORY_DEFAULT_IMAGES[category] || "";
+    const vehicle = await Vehicle.create({
+      name: String(name).trim(),
+      model: String(model).trim(),
+      category,
+      fuelType: fuelType || "Petrol",
+      seats: Number(seats) || 5,
+      transmission: transmission || "Manual",
+      mileage: mileage || "N/A",
+      year: Number(year) || 2023,
+      city: String(city).trim(),
+      description: description ? String(description).trim() : "",
+      pricePerDay: parsedDay,
+      pricePerHour: Number.isFinite(parsedHour) && parsedHour > 0 ? parsedHour : Math.round(parsedDay / 6),
+      imageUrl: resolvedImage,
+      hostId: req.user.id
+    });
+    res.status(201).json({ success: true, vehicle });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.patch("/api/vehicles/:id/toggle", authMiddleware, async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid vehicle ID" });
+    }
+    const vehicle = await Vehicle.findOne({ _id: req.params.id, hostId: req.user.id });
+    if (!vehicle) return res.status(404).json({ success: false, message: "Vehicle not found" });
+    vehicle.isAvailable = !vehicle.isAvailable;
+    await vehicle.save();
+    res.json({ success: true, vehicle });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.delete("/api/vehicles/:id", authMiddleware, async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid vehicle ID" });
+    }
+    const vehicle = await Vehicle.findOneAndDelete({ _id: req.params.id, hostId: req.user.id });
+    if (!vehicle) return res.status(404).json({ success: false, message: "Vehicle not found" });
+    res.json({ success: true, message: "Vehicle listing removed" });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ── Booking Routes ────────────────────────────────────────────────────────────
+app.post("/api/bookings", authMiddleware, async (req, res) => {
+  try {
+    const {
+      vehicleId, vehicleName, durationType,
+      pickupDate, dropoffDate, totalAmount, paymentMethod
+    } = req.body || {};
+
+    if (!vehicleId || !durationType || !pickupDate || !dropoffDate || !totalAmount) {
+      return res.status(400).json({ success: false, message: "Missing booking fields" });
+    }
+    if (!isValidObjectId(vehicleId)) {
+      return res.status(400).json({ success: false, message: "Invalid vehicle ID" });
+    }
+
+    // Atomically reserve the vehicle only if currently available
+    const vehicle = await Vehicle.findOneAndUpdate(
+      { _id: vehicleId, isAvailable: true },
+      { $set: { isAvailable: false } },
+      { new: true }
+    );
+    if (!vehicle) {
+      const exists = await Vehicle.findById(vehicleId);
+      if (!exists) {
+        return res.status(404).json({ success: false, message: "Vehicle not found" });
+      }
+      return res.status(409).json({
+        success: false,
+        message: "This vehicle was just booked by someone else"
+      });
+    }
+
+    const booking = await Booking.create({
+      vehicleId: vehicle._id,
+      vehicleName: vehicleName || vehicle.name,
+      vehicleCategory: vehicle.category,
+      vehicleCity: vehicle.city,
+      userId: req.user.id,
+      durationType,
+      pickupDate,
+      dropoffDate,
+      totalAmount: Number(totalAmount),
+      paymentMethod: paymentMethod || "UPI",
+      status: "confirmed"
+    });
+    res.status(201).json({ success: true, booking });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get("/api/bookings/user", authMiddleware, async (req, res) => {
+  try {
+    const bookings = await Booking.find({ userId: req.user.id }).sort({ createdAt: -1 });
+    res.json({ success: true, bookings });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.patch("/api/bookings/:id/cancel", authMiddleware, async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid booking ID" });
+    }
+    const booking = await Booking.findOne({ _id: req.params.id, userId: req.user.id });
+    if (!booking) return res.status(404).json({ success: false, message: "Booking not found" });
+    if (booking.status === "cancelled") {
+      return res.status(400).json({ success: false, message: "Booking is already cancelled" });
+    }
+
+    booking.status = "cancelled";
+    await booking.save();
+
+    // Release vehicle back to available pool
+    if (booking.vehicleId) {
+      await Vehicle.findByIdAndUpdate(booking.vehicleId, { isAvailable: true });
+    }
+
+    res.json({ success: true, booking });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ── Seed Demo Data (first run) ────────────────────────────────────────────────
+async function seedDemoVehicles() {
+  const count = await Vehicle.countDocuments();
+  if (count > 0) return;
+
+  const systemUser =
+    (await User.findOne({ email: "host@velorent.in" })) ||
+    (await User.create({
+      name: "Velorent Fleet Host",
+      email: "host@velorent.in",
+      phone: "9999999999",
+      password: await bcrypt.hash("Demo@123", 10)
+    }));
+
+  const demos = [
+    {
+      name: "Maruti Swift",
+      model: "Swift VXI 2023",
+      category: "Compact",
+      fuelType: "Petrol",
+      seats: 5,
+      transmission: "Manual",
+      mileage: "22 km/l",
+      year: 2023,
+      city: "Mumbai",
+      description: "Peppy, fuel-efficient hatchback ideal for daily city commutes.",
+      pricePerDay: 900,
+      pricePerHour: 150,
+      imageUrl: CATEGORY_DEFAULT_IMAGES.Compact
+    },
+    {
+      name: "Hyundai Creta",
+      model: "Creta SX 2022",
+      category: "SUV",
+      fuelType: "Diesel",
+      seats: 5,
+      transmission: "Automatic",
+      mileage: "17 km/l",
+      year: 2022,
+      city: "Delhi",
+      description: "Spacious mid-size SUV with panoramic sunroof and highway comfort.",
+      pricePerDay: 1800,
+      pricePerHour: 300,
+      imageUrl: CATEGORY_DEFAULT_IMAGES.SUV
+    },
+    {
+      name: "Honda City",
+      model: "City ZX 2023",
+      category: "Sedan",
+      fuelType: "Petrol",
+      seats: 5,
+      transmission: "Automatic",
+      mileage: "18 km/l",
+      year: 2023,
+      city: "Bangalore",
+      description: "Refined executive sedan with smooth CVT and generous legroom.",
+      pricePerDay: 1400,
+      pricePerHour: 220,
+      imageUrl: CATEGORY_DEFAULT_IMAGES.Sedan
+    },
+    {
+      name: "Tata Nexon EV",
+      model: "Nexon EV Prime",
+      category: "Electric",
+      fuelType: "Electric",
+      seats: 5,
+      transmission: "Automatic",
+      mileage: "312 km range",
+      year: 2023,
+      city: "Pune",
+      description: "Silent zero-emission electric SUV with fast-charging support.",
+      pricePerDay: 1600,
+      pricePerHour: 260,
+      imageUrl: CATEGORY_DEFAULT_IMAGES.Electric
+    },
+    {
+      name: "Mercedes C-Class",
+      model: "C 200 2022",
+      category: "Luxury",
+      fuelType: "Petrol",
+      seats: 5,
+      transmission: "Automatic",
+      mileage: "14 km/l",
+      year: 2022,
+      city: "Mumbai",
+      description: "Executive luxury sedan with ambient lighting and premium cabin.",
+      pricePerDay: 7000,
+      pricePerHour: 1200,
+      imageUrl: CATEGORY_DEFAULT_IMAGES.Luxury
+    },
+    {
+      name: "Toyota Fortuner",
+      model: "Fortuner Legender",
+      category: "SUV",
+      fuelType: "Diesel",
+      seats: 7,
+      transmission: "Automatic",
+      mileage: "12 km/l",
+      year: 2022,
+      city: "Hyderabad",
+      description: "Commanding 7-seater 4x2 SUV built for long family road trips.",
+      pricePerDay: 3500,
+      pricePerHour: 600,
+      imageUrl: CATEGORY_DEFAULT_IMAGES.SUV
+    }
+  ];
+
+  for (const d of demos) {
+    await Vehicle.create({ ...d, hostId: systemUser._id, isAvailable: true });
+  }
+  console.log("✅ Demo vehicles seeded");
+}
+
+async function connectDb() {
+  await mongoose.connect(MONGO_URI);
+  console.log("✅ MongoDB connected");
+}
+
+if (require.main === module) {
+  connectDb()
+    .then(async () => {
+      await seedDemoVehicles();
+      app.listen(PORT, () => {
+        console.log(`🚗 Velorent server running on http://localhost:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error("❌ Failed to start server:", err);
+      process.exit(1);
+    });
+}
+
+module.exports = { app, connectDb, seedDemoVehicles, User, Vehicle, Booking };

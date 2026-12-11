@@ -1,0 +1,25 @@
+# Gradle / Android Studio
+.gradle/
+/build/
+/app/build/
+/local.properties
+*.iml
+/.idea/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Release Signing Secrets (NEVER commit!)
+keystore.properties
+*.jks
+*.keystore
+*.pepk
+
+# Backend
+backend/node_modules/
+backend/.env
+backend/*.log
+
+# OS / Misc
+.DS_Store
+Thumbs.db
