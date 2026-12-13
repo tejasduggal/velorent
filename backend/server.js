@@ -1,29 +1,6 @@
 /**
  * Velorent Backend – Express + MongoDB REST API
- * ----------------------------------------------------------
- * Health:
- *   GET   /                         – service metadata
- *   GET   /health                   – readiness + MongoDB status
- *
- * Auth:
- *   POST  /api/auth/signup          – register user & return JWT
- *   POST  /api/auth/login           – authenticate & return JWT
- *   POST  /api/auth/forgot-password – reset password (email + phone verification)
- *   GET   /api/auth/me              – current user profile (auth)
- *   PUT   /api/auth/me              – update name/phone (auth)
- *
- * Vehicles:
- *   GET    /api/vehicles            – list vehicles (?category=&city=&q=&includeBooked=true)
- *   GET    /api/vehicles/host/mine  – host's own listings (auth)
- *   GET    /api/vehicles/:id        – single vehicle details
- *   POST   /api/vehicles            – create listing (auth)
- *   PATCH  /api/vehicles/:id/toggle – toggle availability (auth, owner only)
- *   DELETE /api/vehicles/:id        – delete listing (auth, owner only)
- *
- * Bookings:
- *   POST  /api/bookings             – create booking atomically (auth)
- *   GET   /api/bookings/user        – user's bookings (auth)
- *   PATCH /api/bookings/:id/cancel  – cancel booking & release vehicle (auth)
+ * Works locally (`npm start`), on Render, and as a Vercel Express / Serverless app.
  */
 
 require("dotenv").config();
@@ -107,6 +84,51 @@ const bookingSchema = new mongoose.Schema({
 });
 const Booking = mongoose.models.Booking || mongoose.model("Booking", bookingSchema);
 
+// ── Serverless-Safe Database Initialization ───────────────────────────────────
+let dbInitPromise = null;
+let lastDbError = null;
+let seeded = false;
+
+async function connectDb() {
+  if (mongoose.connection.readyState === 1) return;
+  await mongoose.connect(MONGO_URI, { serverSelectionTimeoutMS: 8000 });
+  console.log("✅ MongoDB connected");
+}
+
+async function ensureDbReady() {
+  if (mongoose.connection.readyState === 1 && seeded) return;
+  if (!dbInitPromise) {
+    dbInitPromise = connectDb()
+      .then(async () => {
+        lastDbError = null;
+        if (!seeded) {
+          await seedDemoVehicles();
+          seeded = true;
+        }
+      })
+      .catch((err) => {
+        lastDbError = err.message;
+        dbInitPromise = null;
+        throw err;
+      });
+  }
+  return dbInitPromise;
+}
+
+// Ensure DB is connected for all /api/* requests (skip in tests when models are mocked)
+app.use("/api", async (req, res, next) => {
+  if (process.env.SKIP_DB_CONNECT === "1") return next();
+  try {
+    await ensureDbReady();
+    next();
+  } catch (err) {
+    res.status(503).json({
+      success: false,
+      message: "Database connection failed: " + err.message
+    });
+  }
+});
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function isValidEmail(email) {
   return typeof email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
@@ -155,10 +177,22 @@ app.get("/", (req, res) => {
   res.json({ ok: true, service: "velorent-api", version: "1.1.0" });
 });
 
-app.get("/health", (req, res) => {
+app.get("/health", async (req, res) => {
+  if (process.env.SKIP_DB_CONNECT !== "1") {
+    try {
+      await ensureDbReady();
+    } catch (_) {
+      // Captured in lastDbError
+    }
+  }
   const states = ["disconnected", "connected", "connecting", "disconnecting"];
   const dbState = states[mongoose.connection.readyState] || "unknown";
-  res.json({ ok: true, service: "velorent-api", dbState });
+  res.status(dbState === "connected" || process.env.SKIP_DB_CONNECT === "1" ? 200 : 503).json({
+    ok: dbState === "connected" || process.env.SKIP_DB_CONNECT === "1",
+    service: "velorent-api",
+    dbState,
+    ...(lastDbError ? { error: lastDbError } : {})
+  });
 });
 
 // ── Auth Routes ───────────────────────────────────────────────────────────────
@@ -409,7 +443,6 @@ app.post("/api/bookings", authMiddleware, async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid vehicle ID" });
     }
 
-    // Atomically reserve the vehicle only if currently available
     const vehicle = await Vehicle.findOneAndUpdate(
       { _id: vehicleId, isAvailable: true },
       { $set: { isAvailable: false } },
@@ -468,7 +501,6 @@ app.patch("/api/bookings/:id/cancel", authMiddleware, async (req, res) => {
     booking.status = "cancelled";
     await booking.save();
 
-    // Release vehicle back to available pool
     if (booking.vehicleId) {
       await Vehicle.findByIdAndUpdate(booking.vehicleId, { isAvailable: true });
     }
@@ -592,15 +624,9 @@ async function seedDemoVehicles() {
   console.log("✅ Demo vehicles seeded");
 }
 
-async function connectDb() {
-  await mongoose.connect(MONGO_URI);
-  console.log("✅ MongoDB connected");
-}
-
 if (require.main === module) {
-  connectDb()
-    .then(async () => {
-      await seedDemoVehicles();
+  ensureDbReady()
+    .then(() => {
       app.listen(PORT, () => {
         console.log(`🚗 Velorent server running on http://localhost:${PORT}`);
       });
@@ -611,4 +637,8 @@ if (require.main === module) {
     });
 }
 
-module.exports = { app, connectDb, seedDemoVehicles, User, Vehicle, Booking };
+// Export Express `app` as default so Vercel Express runtime invokes it directly
+app.connectDb = connectDb;
+app.seedDemoVehicles = seedDemoVehicles;
+app.models = { User, Vehicle, Booking };
+module.exports = app;

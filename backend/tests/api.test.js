@@ -1,8 +1,10 @@
+process.env.SKIP_DB_CONNECT = "1";
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const mongoose = require("mongoose");
-const { app, User, Vehicle, Booking } = require("../server");
+const app = require("../server");
+const { User, Vehicle, Booking } = app.models;
 
 let server;
 let baseUrl;
