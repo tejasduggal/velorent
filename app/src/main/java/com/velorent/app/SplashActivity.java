@@ -7,8 +7,13 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.view.View;
+import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 
 public class SplashActivity extends AppCompatActivity {
 
@@ -19,6 +24,16 @@ public class SplashActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_splash);
+
+        TextView tvLogo = findViewById(R.id.tvSplashLogo);
+        SpannableString styledLogo = new SpannableString("VELORENT");
+        styledLogo.setSpan(
+                new ForegroundColorSpan(ContextCompat.getColor(this, R.color.white)),
+                0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        styledLogo.setSpan(
+                new ForegroundColorSpan(ContextCompat.getColor(this, R.color.neon_blue)),
+                4, 8, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        tvLogo.setText(styledLogo);
 
         View logo = findViewById(R.id.logoContainer);
         View progress = findViewById(R.id.splashProgress);

@@ -71,6 +71,9 @@ public class ApiClient {
 
     public interface ApiService {
 
+        @POST("api/auth/send-otp")
+        Call<Models.GenericResponse> sendOtp(@Body Map<String, String> body);
+
         @POST("api/auth/signup")
         Call<Models.AuthResponse> signup(@Body Map<String, String> body);
 

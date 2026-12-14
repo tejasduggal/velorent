@@ -3,6 +3,7 @@ package com.velorent.app;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.os.CountDownTimer;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.View;
@@ -25,11 +26,16 @@ public class AuthActivity extends AppCompatActivity {
 
     private EditText loginEmail, loginPassword;
     private Button btnLogin;
-    private EditText signupName, signupEmail, signupPhone, signupPassword, signupConfirmPass;
+    private EditText signupName, signupEmail, signupPhone, signupPassword, signupConfirmPass, signupOtp;
     private Button btnSignup;
     private Button btnTabLogin, btnTabSignup;
-    private LinearLayout loginForm, signupForm;
+    private LinearLayout loginForm, signupForm, otpSection;
+    private TextView tvOtpInfo, tvResendOtp, tvEditSignupDetails;
     private ProgressBar authProgress;
+
+    private boolean isOtpStep = false;
+    private boolean canResendOtp = false;
+    private CountDownTimer resendTimer;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -52,13 +58,31 @@ public class AuthActivity extends AppCompatActivity {
         signupPhone = findViewById(R.id.signupPhone);
         signupPassword = findViewById(R.id.signupPassword);
         signupConfirmPass = findViewById(R.id.signupConfirmPassword);
+        otpSection = findViewById(R.id.otpSection);
+        signupOtp = findViewById(R.id.signupOtp);
+        tvOtpInfo = findViewById(R.id.tvOtpInfo);
+        tvResendOtp = findViewById(R.id.tvResendOtp);
+        tvEditSignupDetails = findViewById(R.id.tvEditSignupDetails);
         btnSignup = findViewById(R.id.btnSignup);
 
         btnTabLogin.setOnClickListener(v -> switchToLogin());
         btnTabSignup.setOnClickListener(v -> switchToSignup());
         btnLogin.setOnClickListener(v -> attemptLogin());
-        btnSignup.setOnClickListener(v -> attemptSignup());
+        btnSignup.setOnClickListener(v -> {
+            if (isOtpStep) attemptVerifyAndSignup();
+            else requestSignupOtp();
+        });
+        tvResendOtp.setOnClickListener(v -> {
+            if (canResendOtp) requestSignupOtp();
+        });
+        tvEditSignupDetails.setOnClickListener(v -> resetOtpStep());
         tvForgot.setOnClickListener(v -> showForgotPasswordDialog());
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (resendTimer != null) resendTimer.cancel();
     }
 
     private void switchToLogin() {
@@ -114,7 +138,7 @@ public class AuthActivity extends AppCompatActivity {
         });
     }
 
-    private void attemptSignup() {
+    private boolean validateSignupInputs() {
         String name = signupName.getText().toString().trim();
         String email = signupEmail.getText().toString().trim();
         String phone = signupPhone.getText().toString().trim();
@@ -124,35 +148,127 @@ public class AuthActivity extends AppCompatActivity {
         if (TextUtils.isEmpty(name)) {
             signupName.setError("Full name is required");
             signupName.requestFocus();
-            return;
+            return false;
         }
         if (!UiUtils.isValidEmail(email)) {
             signupEmail.setError("Enter a valid email address");
             signupEmail.requestFocus();
-            return;
+            return false;
         }
         if (phone.length() < 8) {
             signupPhone.setError("Enter a valid phone number");
             signupPhone.requestFocus();
-            return;
+            return false;
         }
         if (pass.length() < 6) {
             signupPassword.setError("Password must be at least 6 characters");
             signupPassword.requestFocus();
-            return;
+            return false;
         }
         if (!pass.equals(conf)) {
             signupConfirmPass.setError("Passwords do not match");
             signupConfirmPass.requestFocus();
-            return;
+            return false;
         }
+        return true;
+    }
+
+    private void requestSignupOtp() {
+        if (!validateSignupInputs()) return;
+
+        String name = signupName.getText().toString().trim();
+        String email = signupEmail.getText().toString().trim();
 
         setLoading(true);
         Map<String, String> body = new HashMap<>();
         body.put("name", name);
         body.put("email", email);
-        body.put("phone", phone);
-        body.put("password", pass);
+
+        ApiClient.getService().sendOtp(body).enqueue(new Callback<Models.GenericResponse>() {
+            @Override
+            public void onResponse(Call<Models.GenericResponse> call, Response<Models.GenericResponse> response) {
+                setLoading(false);
+                if (response.isSuccessful() && response.body() != null && response.body().success) {
+                    enterOtpStep(email);
+                    Toast.makeText(AuthActivity.this, "Verification OTP sent to " + email, Toast.LENGTH_LONG).show();
+                } else {
+                    String msg = ApiClient.parseErrorMessage(response, "Could not send verification OTP.");
+                    Toast.makeText(AuthActivity.this, msg, Toast.LENGTH_LONG).show();
+                }
+            }
+
+            @Override
+            public void onFailure(Call<Models.GenericResponse> call, Throwable t) {
+                setLoading(false);
+                Toast.makeText(AuthActivity.this, getString(R.string.network_error), Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void enterOtpStep(String email) {
+        isOtpStep = true;
+        setSignupInputsEnabled(false);
+        otpSection.setVisibility(View.VISIBLE);
+        tvOtpInfo.setText("Enter the 6-digit code sent to " + email);
+        signupOtp.setText("");
+        signupOtp.requestFocus();
+        btnSignup.setText("Verify & Create Account");
+        startResendCooldown();
+    }
+
+    private void resetOtpStep() {
+        isOtpStep = false;
+        if (resendTimer != null) resendTimer.cancel();
+        setSignupInputsEnabled(true);
+        otpSection.setVisibility(View.GONE);
+        signupOtp.setText("");
+        btnSignup.setText("Send Verification OTP");
+    }
+
+    private void setSignupInputsEnabled(boolean enabled) {
+        signupName.setEnabled(enabled);
+        signupEmail.setEnabled(enabled);
+        signupPhone.setEnabled(enabled);
+        signupPassword.setEnabled(enabled);
+        signupConfirmPass.setEnabled(enabled);
+    }
+
+    private void startResendCooldown() {
+        canResendOtp = false;
+        tvResendOtp.setTextColor(ContextCompat.getColor(this, R.color.text_hint));
+        if (resendTimer != null) resendTimer.cancel();
+        resendTimer = new CountDownTimer(30_000, 1_000) {
+            @Override
+            public void onTick(long millisUntilFinished) {
+                tvResendOtp.setText("Resend OTP (" + (millisUntilFinished / 1000) + "s)");
+            }
+
+            @Override
+            public void onFinish() {
+                canResendOtp = true;
+                tvResendOtp.setText("Resend OTP");
+                tvResendOtp.setTextColor(ContextCompat.getColor(AuthActivity.this, R.color.neon_blue));
+            }
+        }.start();
+    }
+
+    private void attemptVerifyAndSignup() {
+        if (!validateSignupInputs()) return;
+
+        String otp = signupOtp.getText().toString().trim();
+        if (otp.length() != 6) {
+            signupOtp.setError("Enter the 6-digit OTP");
+            signupOtp.requestFocus();
+            return;
+        }
+
+        setLoading(true);
+        Map<String, String> body = new HashMap<>();
+        body.put("name", signupName.getText().toString().trim());
+        body.put("email", signupEmail.getText().toString().trim());
+        body.put("phone", signupPhone.getText().toString().trim());
+        body.put("password", signupPassword.getText().toString().trim());
+        body.put("otp", otp);
 
         ApiClient.getService().signup(body).enqueue(new Callback<Models.AuthResponse>() {
             @Override
@@ -162,7 +278,7 @@ public class AuthActivity extends AppCompatActivity {
                     saveSession(response.body().user);
                     goHome();
                 } else {
-                    String msg = ApiClient.parseErrorMessage(response, "Signup failed.");
+                    String msg = ApiClient.parseErrorMessage(response, "Verification failed.");
                     Toast.makeText(AuthActivity.this, msg, Toast.LENGTH_LONG).show();
                 }
             }

@@ -4,11 +4,13 @@
  */
 
 require("dotenv").config();
+const crypto = require("crypto");
 const express = require("express");
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const cors = require("cors");
+const nodemailer = require("nodemailer");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -35,6 +37,15 @@ const userSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 });
 const User = mongoose.models.User || mongoose.model("User", userSchema);
+
+const emailOtpSchema = new mongoose.Schema({
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  otpHash: { type: String, required: true },
+  expiresAt: { type: Date, required: true },
+  attempts: { type: Number, default: 0 },
+  sentAt: { type: Date, default: Date.now }
+});
+const EmailOtp = mongoose.models.EmailOtp || mongoose.model("EmailOtp", emailOtpSchema);
 
 const CATEGORY_DEFAULT_IMAGES = {
   Compact: "https://images.unsplash.com/photo-1541899481282-d53bffe3c35d?auto=format&fit=crop&w=900&q=80",
@@ -195,12 +206,96 @@ app.get("/health", async (req, res) => {
   });
 });
 
+// ── Email OTP Helper ──────────────────────────────────────────────────────────
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+app.sendOtpEmail = async (toEmail, name, otp) => {
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+  if (!user || !pass) {
+    const err = new Error("Email OTP service not configured. Add SMTP_USER and SMTP_PASS on the server.");
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const port = Number(process.env.SMTP_PORT || 465);
+  const transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST || "smtp.gmail.com",
+    port,
+    secure: port === 465,
+    auth: { user, pass }
+  });
+
+  const safeName = escapeHtml(name || "Traveller");
+  const from = process.env.SMTP_FROM || `Velorent <${user}>`;
+  await transporter.sendMail({
+    from,
+    to: toEmail,
+    subject: `${otp} is your Velorent verification code`,
+    text: `Hi ${name || "Traveller"}, your Velorent verification code is ${otp}. It expires in 10 minutes.`,
+    html: `
+      <div style="background:#0A0E1A;color:#FFFFFF;font-family:Arial,sans-serif;padding:32px;border-radius:16px;max-width:480px;margin:0 auto;border:1px solid #253040;">
+        <h2 style="margin:0 0 8px;letter-spacing:2px;">VELO<span style="color:#00B4FF;">RENT</span></h2>
+        <p style="color:#B0BEC5;margin:0 0 20px;font-size:14px;">Hi ${safeName}, use this verification code to complete your sign up:</p>
+        <div style="background:#1A2235;border:1px solid #00B4FF;border-radius:12px;padding:18px;text-align:center;font-size:32px;font-weight:bold;letter-spacing:8px;color:#00B4FF;margin-bottom:20px;">
+          ${otp}
+        </div>
+        <p style="color:#78909C;font-size:12px;margin:0;">This code expires in 10 minutes. If you didn't request this, you can safely ignore this email.</p>
+      </div>
+    `
+  });
+};
+
 // ── Auth Routes ───────────────────────────────────────────────────────────────
+app.post("/api/auth/send-otp", async (req, res) => {
+  try {
+    const { name, email } = req.body || {};
+    if (!email || !isValidEmail(email)) {
+      return res.status(400).json({ success: false, message: "Enter a valid email address" });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const existing = await User.findOne({ email: normalizedEmail });
+    if (existing) {
+      return res.status(409).json({ success: false, message: "Email already registered. Please log in." });
+    }
+
+    const prev = await EmailOtp.findOne({ email: normalizedEmail });
+    if (prev && prev.sentAt && Date.now() - new Date(prev.sentAt).getTime() < 30 * 1000) {
+      return res.status(429).json({
+        success: false,
+        message: "Please wait 30 seconds before requesting another OTP."
+      });
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const otpHash = await bcrypt.hash(otp, 10);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+    await EmailOtp.findOneAndUpdate(
+      { email: normalizedEmail },
+      { email: normalizedEmail, otpHash, expiresAt, attempts: 0, sentAt: new Date() },
+      { upsert: true, new: true }
+    );
+
+    await app.sendOtpEmail(normalizedEmail, name, otp);
+    res.json({ success: true, message: "Verification code sent to " + normalizedEmail });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+});
+
 app.post("/api/auth/signup", async (req, res) => {
   try {
-    const { name, email, phone, password } = req.body || {};
-    if (!name || !email || !phone || !password) {
-      return res.status(400).json({ success: false, message: "All fields are required" });
+    const { name, email, phone, password, otp } = req.body || {};
+    if (!name || !email || !phone || !password || !otp) {
+      return res.status(400).json({ success: false, message: "All fields including OTP are required" });
     }
     if (!isValidEmail(email)) {
       return res.status(400).json({ success: false, message: "Invalid email address" });
@@ -214,6 +309,28 @@ app.post("/api/auth/signup", async (req, res) => {
     if (existing) {
       return res.status(409).json({ success: false, message: "Email already registered" });
     }
+
+    const otpRecord = await EmailOtp.findOne({ email: normalizedEmail });
+    if (!otpRecord) {
+      return res.status(400).json({ success: false, message: "Please request an OTP first" });
+    }
+    if (new Date(otpRecord.expiresAt).getTime() < Date.now()) {
+      await EmailOtp.deleteOne({ email: normalizedEmail });
+      return res.status(400).json({ success: false, message: "OTP expired. Please request a new code." });
+    }
+    if ((otpRecord.attempts || 0) >= 5) {
+      await EmailOtp.deleteOne({ email: normalizedEmail });
+      return res.status(429).json({ success: false, message: "Too many wrong attempts. Request a new OTP." });
+    }
+
+    const otpOk = await bcrypt.compare(String(otp).trim(), otpRecord.otpHash);
+    if (!otpOk) {
+      otpRecord.attempts = (otpRecord.attempts || 0) + 1;
+      await otpRecord.save();
+      return res.status(400).json({ success: false, message: "Incorrect verification code" });
+    }
+
+    await EmailOtp.deleteOne({ email: normalizedEmail });
 
     const hashed = await bcrypt.hash(String(password), 10);
     const user = await User.create({
@@ -640,5 +757,5 @@ if (require.main === module) {
 // Export Express `app` as default so Vercel Express runtime invokes it directly
 app.connectDb = connectDb;
 app.seedDemoVehicles = seedDemoVehicles;
-app.models = { User, Vehicle, Booking };
+app.models = { User, Vehicle, Booking, EmailOtp };
 module.exports = app;

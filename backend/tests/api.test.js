@@ -4,15 +4,17 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 const mongoose = require("mongoose");
 const app = require("../server");
-const { User, Vehicle, Booking } = app.models;
+const { User, Vehicle, Booking, EmailOtp } = app.models;
 
 let server;
 let baseUrl;
+let lastSentOtp = null;
 
 // Simple in-memory stores for fast, Mongo-free route integration testing
 const users = [];
 const vehicles = [];
 const bookings = [];
+const otps = [];
 
 function makeId() {
   return new mongoose.Types.ObjectId().toString();
@@ -113,6 +115,28 @@ function patchModels() {
     );
     return found ? wrapDoc(found, bookings) : null;
   };
+
+  EmailOtp.findOne = async (q) => {
+    const found = otps.find((o) => o.email === q.email);
+    return found ? wrapDoc(found, otps) : null;
+  };
+  EmailOtp.findOneAndUpdate = async (q, update) => {
+    const idx = otps.findIndex((o) => o.email === q.email);
+    if (idx >= 0) {
+      otps[idx] = { ...otps[idx], ...update };
+      return wrapDoc(otps[idx], otps);
+    }
+    const created = { _id: makeId(), ...update };
+    otps.push(created);
+    return wrapDoc(created, otps);
+  };
+  EmailOtp.deleteOne = async (q) => {
+    const idx = otps.findIndex((o) => o.email === q.email);
+    if (idx >= 0) otps.splice(idx, 1);
+  };
+  app.sendOtpEmail = async (_to, _name, otp) => {
+    lastSentOtp = otp;
+  };
 }
 
 async function req(method, path, body, token) {
@@ -146,21 +170,30 @@ test("Health + Auth + Vehicle + Atomic Booking + Cancel end-to-end flow", async 
   assert.equal(health.status, 200);
   assert.equal(health.json.ok, true);
 
-  // 2. Signup validation
-  const badSignup = await req("POST", "/api/auth/signup", {
-    name: "Test",
-    email: "not-an-email",
-    phone: "9999999999",
-    password: "123"
+  // 2. Send Email OTP + Signup validation
+  const otpRes = await req("POST", "/api/auth/send-otp", {
+    name: "Aarav Mehta",
+    email: "aarav@velorent.in"
   });
-  assert.equal(badSignup.status, 400);
+  assert.equal(otpRes.status, 200);
+  assert.match(lastSentOtp, /^\d{6}$/);
 
-  // 3. Signup success
+  const wrongOtp = await req("POST", "/api/auth/signup", {
+    name: "Aarav Mehta",
+    email: "aarav@velorent.in",
+    phone: "9876543210",
+    password: "Password123",
+    otp: "000000"
+  });
+  assert.equal(wrongOtp.status, 400);
+
+  // 3. Signup success with verified OTP
   const signup = await req("POST", "/api/auth/signup", {
     name: "Aarav Mehta",
     email: "aarav@velorent.in",
     phone: "9876543210",
-    password: "Password123"
+    password: "Password123",
+    otp: lastSentOtp
   });
   assert.equal(signup.status, 201);
   assert.equal(signup.json.success, true);
