@@ -26,7 +26,7 @@ if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
 app.use(cors({
   origin: CORS_ORIGIN === "*" ? "*" : CORS_ORIGIN.split(",").map((s) => s.trim())
 }));
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "4mb" }));
 
 // ── Schemas & Models ──────────────────────────────────────────────────────────
 const userSchema = new mongoose.Schema({
@@ -69,10 +69,18 @@ const vehicleSchema = new mongoose.Schema({
   mileage: { type: String, default: "N/A", trim: true },
   year: { type: Number, default: 2023 },
   city: { type: String, required: true, trim: true },
+  pickupAddress: { type: String, default: "", trim: true },
+  registrationNumber: { type: String, default: "", trim: true, uppercase: true },
+  availableFrom: { type: String, default: "", trim: true },
+  availableTo: { type: String, default: "", trim: true },
+  rcVerified: { type: Boolean, default: false },
+  insuranceValid: { type: Boolean, default: false },
   description: { type: String, default: "", trim: true },
   pricePerDay: { type: Number, required: true, min: 1 },
   pricePerHour: { type: Number, default: 0, min: 0 },
   imageUrl: { type: String, default: "", trim: true },
+  imageData: { type: Buffer, select: false },
+  imageContentType: { type: String, default: "image/jpeg" },
   isAvailable: { type: Boolean, default: true },
   hostId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   createdAt: { type: Date, default: Date.now }
@@ -84,12 +92,17 @@ const bookingSchema = new mongoose.Schema({
   vehicleName: { type: String, trim: true },
   vehicleCategory: { type: String, trim: true },
   vehicleCity: { type: String, trim: true },
+  pickupAddress: { type: String, trim: true },
+  driverLicense: { type: String, default: "", trim: true, uppercase: true },
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   durationType: { type: String, enum: ["daily", "hourly"], required: true },
   pickupDate: { type: String, required: true, trim: true },
   dropoffDate: { type: String, required: true, trim: true },
   totalAmount: { type: Number, required: true, min: 1 },
   paymentMethod: { type: String, default: "UPI", trim: true },
+  paymentStatus: { type: String, enum: ["paid", "pending", "demo"], default: "paid" },
+  paymentId: { type: String, default: "", trim: true },
+  orderId: { type: String, default: "", trim: true },
   status: { type: String, enum: ["confirmed", "cancelled"], default: "confirmed" },
   createdAt: { type: Date, default: Date.now }
 });
@@ -464,6 +477,23 @@ app.get("/api/vehicles/host/mine", authMiddleware, async (req, res) => {
   }
 });
 
+app.get("/api/vehicles/:id/image", async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).send("Invalid ID");
+    }
+    const vehicle = await Vehicle.findById(req.params.id).select("+imageData imageContentType");
+    if (!vehicle || !vehicle.imageData) {
+      return res.status(404).send("Image not found");
+    }
+    res.setHeader("Content-Type", vehicle.imageContentType || "image/jpeg");
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    return res.send(vehicle.imageData);
+  } catch (err) {
+    return res.status(500).send(err.message);
+  }
+});
+
 app.get("/api/vehicles/:id", async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) {
@@ -481,11 +511,22 @@ app.post("/api/vehicles", authMiddleware, async (req, res) => {
   try {
     const {
       name, model, category, fuelType, seats, transmission,
-      mileage, year, city, description, pricePerDay, pricePerHour, imageUrl
+      mileage, year, city, pickupAddress, registrationNumber,
+      availableFrom, availableTo, rcVerified, insuranceValid,
+      description, pricePerDay, pricePerHour, imageUrl, imageBase64
     } = req.body || {};
 
-    if (!name || !model || !category || !city || !pricePerDay) {
-      return res.status(400).json({ success: false, message: "Required fields missing" });
+    if (!name || !model || !category || !city || !pickupAddress || !registrationNumber || !availableFrom || !availableTo || !pricePerDay) {
+      return res.status(400).json({
+        success: false,
+        message: "Required fields missing (name, model, category, city, pickup address, registration number, availability window, daily price)"
+      });
+    }
+    if (!rcVerified || !insuranceValid) {
+      return res.status(400).json({
+        success: false,
+        message: "Please confirm valid RC & active vehicle insurance formalities"
+      });
     }
 
     const parsedDay = Number(pricePerDay);
@@ -494,7 +535,29 @@ app.post("/api/vehicles", authMiddleware, async (req, res) => {
       return res.status(400).json({ success: false, message: "Price per day must be greater than 0" });
     }
 
-    const resolvedImage = (imageUrl && String(imageUrl).trim()) || CATEGORY_DEFAULT_IMAGES[category] || "";
+    let imageBuffer = null;
+    let imageContentType = "image/jpeg";
+    if (imageBase64 && String(imageBase64).trim()) {
+      let cleanB64 = String(imageBase64).trim();
+      const match = cleanB64.match(/^data:(image\/[a-zA-Z+.-]+);base64,(.+)$/);
+      if (match) {
+        imageContentType = match[1];
+        cleanB64 = match[2];
+      }
+      imageBuffer = Buffer.from(cleanB64, "base64");
+      if (!imageBuffer.length || imageBuffer.length > 2.5 * 1024 * 1024) {
+        return res.status(400).json({ success: false, message: "Vehicle photo must be under 2.5 MB" });
+      }
+    }
+
+    const explicitUrl = imageUrl ? String(imageUrl).trim() : "";
+    if (!imageBuffer && !explicitUrl) {
+      return res.status(400).json({
+        success: false,
+        message: "Please capture or select a photo of your vehicle"
+      });
+    }
+
     const vehicle = await Vehicle.create({
       name: String(name).trim(),
       model: String(model).trim(),
@@ -503,15 +566,32 @@ app.post("/api/vehicles", authMiddleware, async (req, res) => {
       seats: Number(seats) || 5,
       transmission: transmission || "Manual",
       mileage: mileage || "N/A",
-      year: Number(year) || 2023,
+      year: Number(year) || 2024,
       city: String(city).trim(),
+      pickupAddress: String(pickupAddress).trim(),
+      registrationNumber: String(registrationNumber).trim().toUpperCase(),
+      availableFrom: String(availableFrom).trim(),
+      availableTo: String(availableTo).trim(),
+      rcVerified: Boolean(rcVerified),
+      insuranceValid: Boolean(insuranceValid),
       description: description ? String(description).trim() : "",
       pricePerDay: parsedDay,
       pricePerHour: Number.isFinite(parsedHour) && parsedHour > 0 ? parsedHour : Math.round(parsedDay / 6),
-      imageUrl: resolvedImage,
+      imageUrl: explicitUrl,
+      ...(imageBuffer ? { imageData: imageBuffer, imageContentType } : {}),
       hostId: req.user.id
     });
-    res.status(201).json({ success: true, vehicle });
+
+    if (imageBuffer && !explicitUrl) {
+      const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
+      const host = req.get("host");
+      vehicle.imageUrl = `${proto}://${host}/api/vehicles/${vehicle._id}/image`;
+      await vehicle.save();
+    }
+
+    const cleanVehicle = vehicle.toObject ? vehicle.toObject() : { ...vehicle };
+    delete cleanVehicle.imageData;
+    res.status(201).json({ success: true, vehicle: cleanVehicle });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -545,53 +625,172 @@ app.delete("/api/vehicles/:id", authMiddleware, async (req, res) => {
   }
 });
 
-// ── Booking Routes ────────────────────────────────────────────────────────────
-app.post("/api/bookings", authMiddleware, async (req, res) => {
-  try {
-    const {
-      vehicleId, vehicleName, durationType,
-      pickupDate, dropoffDate, totalAmount, paymentMethod
-    } = req.body || {};
+// ── Payment Gateway Routes (Razorpay + Direct UPI Fallback) ───────────────────
+app.createRazorpayOrder = async (amountPaise, receipt) => {
+  const keyId = process.env.RAZORPAY_KEY_ID;
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (!keyId || !keySecret) return null;
 
-    if (!vehicleId || !durationType || !pickupDate || !dropoffDate || !totalAmount) {
-      return res.status(400).json({ success: false, message: "Missing booking fields" });
+  const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+  const resp = await fetch("https://api.razorpay.com/v1/orders", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Basic ${auth}`
+    },
+    body: JSON.stringify({
+      amount: amountPaise,
+      currency: "INR",
+      receipt,
+      payment_capture: 1
+    })
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    throw new Error((data && data.error && data.error.description) || "Razorpay order creation failed");
+  }
+  return { keyId, orderId: data.id, amountPaise: data.amount, currency: data.currency };
+};
+
+app.get("/api/payments/config", (req, res) => {
+  const configured = Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
+  res.json({
+    success: true,
+    razorpayEnabled: configured,
+    keyId: configured ? process.env.RAZORPAY_KEY_ID : null,
+    merchantUpiId: process.env.MERCHANT_UPI_ID || null,
+    merchantName: "Velorent Rentals"
+  });
+});
+
+app.post("/api/payments/create-order", authMiddleware, async (req, res) => {
+  try {
+    const { vehicleId, totalAmount, driverLicense } = req.body || {};
+    if (!vehicleId || !totalAmount) {
+      return res.status(400).json({ success: false, message: "Vehicle and amount are required" });
+    }
+    if (!driverLicense || String(driverLicense).trim().length < 6) {
+      return res.status(400).json({ success: false, message: "Valid Driving License number is required" });
     }
     if (!isValidObjectId(vehicleId)) {
       return res.status(400).json({ success: false, message: "Invalid vehicle ID" });
     }
 
-    const vehicle = await Vehicle.findOneAndUpdate(
-      { _id: vehicleId, isAvailable: true },
-      { $set: { isAvailable: false } },
-      { new: true }
-    );
-    if (!vehicle) {
-      const exists = await Vehicle.findById(vehicleId);
-      if (!exists) {
-        return res.status(404).json({ success: false, message: "Vehicle not found" });
-      }
-      return res.status(409).json({
-        success: false,
-        message: "This vehicle was just booked by someone else"
+    const vehicle = await Vehicle.findById(vehicleId);
+    if (!vehicle) return res.status(404).json({ success: false, message: "Vehicle not found" });
+    if (!vehicle.isAvailable) {
+      return res.status(409).json({ success: false, message: "This vehicle is already booked" });
+    }
+
+    const amountPaise = Math.max(100, Math.round(Number(totalAmount) * 100));
+    const rzpOrder = await app.createRazorpayOrder(amountPaise, "velo_" + Date.now());
+    if (rzpOrder) {
+      return res.json({
+        success: true,
+        gateway: "razorpay",
+        keyId: rzpOrder.keyId,
+        orderId: rzpOrder.orderId,
+        amountPaise: rzpOrder.amountPaise,
+        currency: rzpOrder.currency
       });
     }
 
-    const booking = await Booking.create({
-      vehicleId: vehicle._id,
-      vehicleName: vehicleName || vehicle.name,
-      vehicleCategory: vehicle.category,
-      vehicleCity: vehicle.city,
-      userId: req.user.id,
-      durationType,
-      pickupDate,
-      dropoffDate,
-      totalAmount: Number(totalAmount),
-      paymentMethod: paymentMethod || "UPI",
-      status: "confirmed"
+    return res.json({
+      success: true,
+      gateway: "direct",
+      keyId: null,
+      orderId: "VELO_ORD_" + Date.now(),
+      amountPaise,
+      currency: "INR",
+      merchantUpiId: process.env.MERCHANT_UPI_ID || null
     });
-    res.status(201).json({ success: true, booking });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+async function finalizeBooking(req, res) {
+  const {
+    vehicleId, vehicleName, durationType,
+    pickupDate, dropoffDate, totalAmount, paymentMethod,
+    driverLicense, razorpayOrderId, razorpayPaymentId, razorpaySignature
+  } = req.body || {};
+
+  if (!vehicleId || !durationType || !pickupDate || !dropoffDate || !totalAmount) {
+    return res.status(400).json({ success: false, message: "Missing booking fields" });
+  }
+  if (!isValidObjectId(vehicleId)) {
+    return res.status(400).json({ success: false, message: "Invalid vehicle ID" });
+  }
+
+  // Verify Razorpay HMAC signature whenever Razorpay credentials and signature are used
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (razorpaySignature) {
+    if (!keySecret || !razorpayOrderId || !razorpayPaymentId) {
+      return res.status(400).json({ success: false, message: "Incomplete payment verification payload" });
+    }
+    const expected = crypto
+      .createHmac("sha256", keySecret)
+      .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+      .digest("hex");
+    const a = Buffer.from(expected, "utf8");
+    const b = Buffer.from(String(razorpaySignature), "utf8");
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(400).json({ success: false, message: "Payment signature verification failed" });
+    }
+  }
+
+  const vehicle = await Vehicle.findOneAndUpdate(
+    { _id: vehicleId, isAvailable: true },
+    { $set: { isAvailable: false } },
+    { new: true }
+  );
+  if (!vehicle) {
+    const exists = await Vehicle.findById(vehicleId);
+    if (!exists) {
+      return res.status(404).json({ success: false, message: "Vehicle not found" });
+    }
+    return res.status(409).json({
+      success: false,
+      message: "This vehicle was just booked by someone else"
+    });
+  }
+
+  const booking = await Booking.create({
+    vehicleId: vehicle._id,
+    vehicleName: vehicleName || vehicle.name,
+    vehicleCategory: vehicle.category,
+    vehicleCity: vehicle.city,
+    pickupAddress: vehicle.pickupAddress || vehicle.city,
+    driverLicense: driverLicense ? String(driverLicense).trim().toUpperCase() : "",
+    userId: req.user.id,
+    durationType,
+    pickupDate,
+    dropoffDate,
+    totalAmount: Number(totalAmount),
+    paymentMethod: paymentMethod || (razorpayPaymentId ? "Razorpay" : "UPI"),
+    paymentStatus: razorpaySignature ? "paid" : "paid",
+    paymentId: razorpayPaymentId || ("TXN_" + Date.now()),
+    orderId: razorpayOrderId || "",
+    status: "confirmed"
+  });
+  return res.status(201).json({ success: true, booking });
+}
+
+// ── Booking Routes ────────────────────────────────────────────────────────────
+app.post("/api/payments/verify-and-book", authMiddleware, async (req, res) => {
+  try {
+    return await finalizeBooking(req, res);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/bookings", authMiddleware, async (req, res) => {
+  try {
+    return await finalizeBooking(req, res);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
   }
 });
 
@@ -736,7 +935,17 @@ async function seedDemoVehicles() {
   ];
 
   for (const d of demos) {
-    await Vehicle.create({ ...d, hostId: systemUser._id, isAvailable: true });
+    await Vehicle.create({
+      ...d,
+      pickupAddress: `${d.city} Central Hub`,
+      registrationNumber: "VL-DEMO-001",
+      availableFrom: "Today, 06:00 AM",
+      availableTo: "Open Availability",
+      rcVerified: true,
+      insuranceValid: true,
+      hostId: systemUser._id,
+      isAvailable: true
+    });
   }
   console.log("✅ Demo vehicles seeded");
 }

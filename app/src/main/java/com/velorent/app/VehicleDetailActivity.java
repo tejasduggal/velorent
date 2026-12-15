@@ -20,13 +20,17 @@ public class VehicleDetailActivity extends AppCompatActivity {
     private boolean isDailyMode = true;
     private boolean isAvailable = true;
     private boolean isOfflineDemo = false;
+    private boolean rcVerified = false;
+    private boolean insuranceValid = false;
     private double pricePerDay, pricePerHour;
     private String vehicleId, name, model, category, fuelType, transmission, mileage, city, description, imageUrl;
+    private String pickupAddress, registrationNumber, availableFrom, availableTo;
     private int seats, year;
 
     private ImageView ivImage;
     private TextView tvName, tvCategory, tvLocation, tvAvailability;
     private TextView tvFuel, tvSeats, tvTrans, tvMileage, tvYear, tvCity, tvDescription;
+    private TextView tvPickupAddress, tvAvailabilityWindow, tvRegNumber, tvVerifiedBadge;
     private TextView tvPrice, tvPricePer;
     private Button btnDaily, btnHourly, btnBookNow;
 
@@ -46,6 +50,12 @@ public class VehicleDetailActivity extends AppCompatActivity {
         mileage = in.getStringExtra("mileage");
         year = in.getIntExtra("year", 2023);
         city = in.getStringExtra("city");
+        pickupAddress = in.getStringExtra("pickupAddress");
+        registrationNumber = in.getStringExtra("registrationNumber");
+        availableFrom = in.getStringExtra("availableFrom");
+        availableTo = in.getStringExtra("availableTo");
+        rcVerified = in.getBooleanExtra("rcVerified", false);
+        insuranceValid = in.getBooleanExtra("insuranceValid", false);
         description = in.getStringExtra("description");
         pricePerDay = in.getDoubleExtra("pricePerDay", 0);
         pricePerHour = in.getDoubleExtra("pricePerHour", 0);
@@ -65,13 +75,16 @@ public class VehicleDetailActivity extends AppCompatActivity {
         tvYear = findViewById(R.id.tvDetailYear);
         tvCity = findViewById(R.id.tvDetailCity);
         tvDescription = findViewById(R.id.tvDetailDescription);
+        tvPickupAddress = findViewById(R.id.tvDetailPickupAddress);
+        tvAvailabilityWindow = findViewById(R.id.tvDetailAvailabilityWindow);
+        tvRegNumber = findViewById(R.id.tvDetailRegNumber);
+        tvVerifiedBadge = findViewById(R.id.tvDetailVerifiedBadge);
         tvPrice = findViewById(R.id.tvDetailPrice);
         tvPricePer = findViewById(R.id.tvDetailPricePer);
         btnDaily = findViewById(R.id.btnDailyDetail);
         btnHourly = findViewById(R.id.btnHourlyDetail);
         btnBookNow = findViewById(R.id.btnBookNowDetail);
 
-        // btnBack is a TextView in layout – bind as View to avoid ClassCastException
         View btnBack = findViewById(R.id.btnBack);
         btnBack.setOnClickListener(v -> finish());
 
@@ -109,6 +122,7 @@ public class VehicleDetailActivity extends AppCompatActivity {
             intent.putExtra("vehicleName", name);
             intent.putExtra("category", category);
             intent.putExtra("city", city);
+            intent.putExtra("pickupAddress", pickupAddress);
             intent.putExtra("pricePerDay", pricePerDay);
             intent.putExtra("pricePerHour", pricePerHour > 0 ? pricePerHour : Math.round(pricePerDay / 6.0));
             intent.putExtra("durationType", isDailyMode ? "daily" : "hourly");
@@ -135,6 +149,12 @@ public class VehicleDetailActivity extends AppCompatActivity {
                     mileage = v.mileage;
                     year = v.year;
                     city = v.city;
+                    pickupAddress = v.pickupAddress;
+                    registrationNumber = v.registrationNumber;
+                    availableFrom = v.availableFrom;
+                    availableTo = v.availableTo;
+                    rcVerified = v.rcVerified;
+                    insuranceValid = v.insuranceValid;
                     description = v.description;
                     pricePerDay = v.pricePerDay;
                     pricePerHour = v.pricePerHour;
@@ -146,7 +166,6 @@ public class VehicleDetailActivity extends AppCompatActivity {
 
             @Override
             public void onFailure(Call<Models.VehicleResponse> call, Throwable t) {
-                // Keep intent data if offline
             }
         });
     }
@@ -173,6 +192,26 @@ public class VehicleDetailActivity extends AppCompatActivity {
         tvDescription.setText(description != null && !description.isEmpty()
                 ? description
                 : "Well-maintained vehicle ready for city and highway trips.");
+
+        String pickupText = (pickupAddress != null && !pickupAddress.isEmpty())
+                ? pickupAddress
+                : (city != null ? city : "Verified Pickup Point");
+        tvPickupAddress.setText("Pickup: " + pickupText);
+
+        String windowText = (availableFrom != null && !availableFrom.isEmpty()
+                && availableTo != null && !availableTo.isEmpty())
+                ? availableFrom + "  →  " + availableTo
+                : "Flexible Pick-up Schedule";
+        tvAvailabilityWindow.setText("Schedule: " + windowText);
+
+        tvRegNumber.setText(registrationNumber != null && !registrationNumber.isEmpty()
+                ? "Plate / RC: " + registrationNumber
+                : "Plate / RC: Verified");
+
+        boolean verified = rcVerified && insuranceValid;
+        tvVerifiedBadge.setText(verified ? "RC & Insured" : "Standard");
+        tvVerifiedBadge.setBackgroundResource(verified ? R.drawable.bg_badge_available : R.drawable.bg_chip_active);
+        tvVerifiedBadge.setTextColor(ContextCompat.getColor(this, verified ? R.color.success : R.color.neon_blue));
 
         btnBookNow.setEnabled(isAvailable);
         btnBookNow.setAlpha(isAvailable ? 1.0f : 0.5f);

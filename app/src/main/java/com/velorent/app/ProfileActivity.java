@@ -1,31 +1,54 @@
 package com.velorent.app;
 
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.location.Address;
+import android.location.Geocoder;
+import android.location.Location;
+import android.location.LocationManager;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import com.bumptech.glide.Glide;
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
@@ -38,12 +61,54 @@ public class ProfileActivity extends AppCompatActivity {
     private TextView tvNoBookings, tvNoListings, tvProfileName, tvProfileEmail, tvProfilePhone, tvProfileInitial;
     private ProgressBar bookingsProgress, hostProgress;
 
-    private EditText etHostVehicleName, etHostModel, etHostCity, etPriceDay, etPriceHour;
-    private EditText etHostSeats, etHostYear, etHostMileage, etHostImageUrl, etHostDescription;
+    private ImageView ivHostPhotoPreview;
+    private TextView tvHostPhotoStatus;
+    private EditText etHostVehicleName, etHostModel, etHostRegistration, etHostCity, etHostPickupAddress;
+    private EditText etPriceDay, etPriceHour, etHostSeats, etHostYear, etHostMileage, etHostDescription;
+    private TextView tvHostAvailFromDate, tvHostAvailFromTime, tvHostAvailToDate, tvHostAvailToTime;
+    private CheckBox chkHostRcValid, chkHostInsuranceValid, chkHostTerms;
     private Spinner spinnerCategory, spinnerFuelType, spinnerTransmission;
+
+    private final Calendar availFromCal = Calendar.getInstance();
+    private final Calendar availToCal = Calendar.getInstance();
+    private final SimpleDateFormat dateFmt = new SimpleDateFormat("dd MMM yyyy", Locale.getDefault());
+    private final SimpleDateFormat timeFmt = new SimpleDateFormat("hh:mm a", Locale.getDefault());
+
+    private Uri cameraPhotoUri;
+    private String capturedPhotoBase64 = null;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private SharedPreferences prefs;
     private String token;
+
+    private final ActivityResultLauncher<Uri> takePictureLauncher =
+            registerForActivityResult(new ActivityResultContracts.TakePicture(), success -> {
+                if (success && cameraPhotoUri != null) {
+                    processVehiclePhoto(cameraPhotoUri);
+                }
+            });
+
+    private final ActivityResultLauncher<String> pickGalleryLauncher =
+            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+                if (uri != null) {
+                    processVehiclePhoto(uri);
+                }
+            });
+
+    private final ActivityResultLauncher<String> cameraPermLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (granted) launchCamera();
+                else Toast.makeText(this, "Camera permission is required to capture a vehicle photo", Toast.LENGTH_SHORT).show();
+            });
+
+    private final ActivityResultLauncher<String[]> locationPermLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
+                boolean fine = Boolean.TRUE.equals(result.get(Manifest.permission.ACCESS_FINE_LOCATION));
+                boolean coarse = Boolean.TRUE.equals(result.get(Manifest.permission.ACCESS_COARSE_LOCATION));
+                if (fine || coarse) fetchCurrentLocation();
+                else Toast.makeText(this, "Location permission denied. Enter city & address manually.", Toast.LENGTH_SHORT).show();
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -72,22 +137,33 @@ public class ProfileActivity extends AppCompatActivity {
         bookingsProgress = findViewById(R.id.bookingsProgress);
         hostProgress = findViewById(R.id.hostProgress);
 
+        ivHostPhotoPreview = findViewById(R.id.ivHostPhotoPreview);
+        tvHostPhotoStatus = findViewById(R.id.tvHostPhotoStatus);
         etHostVehicleName = findViewById(R.id.etHostVehicleName);
         etHostModel = findViewById(R.id.etHostModel);
+        etHostRegistration = findViewById(R.id.etHostRegistration);
         etHostCity = findViewById(R.id.etHostCity);
+        etHostPickupAddress = findViewById(R.id.etHostPickupAddress);
+        tvHostAvailFromDate = findViewById(R.id.tvHostAvailFromDate);
+        tvHostAvailFromTime = findViewById(R.id.tvHostAvailFromTime);
+        tvHostAvailToDate = findViewById(R.id.tvHostAvailToDate);
+        tvHostAvailToTime = findViewById(R.id.tvHostAvailToTime);
         etPriceDay = findViewById(R.id.etPriceDay);
         etPriceHour = findViewById(R.id.etPriceHour);
         etHostSeats = findViewById(R.id.etHostSeats);
         etHostYear = findViewById(R.id.etHostYear);
         etHostMileage = findViewById(R.id.etHostMileage);
-        etHostImageUrl = findViewById(R.id.etHostImageUrl);
         etHostDescription = findViewById(R.id.etHostDescription);
+        chkHostRcValid = findViewById(R.id.chkHostRcValid);
+        chkHostInsuranceValid = findViewById(R.id.chkHostInsuranceValid);
+        chkHostTerms = findViewById(R.id.chkHostTerms);
         spinnerCategory = findViewById(R.id.spinnerCategory);
         spinnerFuelType = findViewById(R.id.spinnerFuelType);
         spinnerTransmission = findViewById(R.id.spinnerTransmission);
         btnSubmitListing = findViewById(R.id.btnSubmitListing);
 
         bindProfileHeader();
+        initDefaultAvailability();
 
         setupDarkSpinner(spinnerCategory, new String[]{"Sedan", "SUV", "Luxury", "Compact", "Electric"});
         setupDarkSpinner(spinnerFuelType, new String[]{"Petrol", "Diesel", "Electric", "CNG", "Hybrid"});
@@ -102,10 +178,181 @@ public class ProfileActivity extends AppCompatActivity {
         findViewById(R.id.btnEditProfile).setOnClickListener(v -> showEditProfileDialog());
         findViewById(R.id.btnLogout).setOnClickListener(v -> UiUtils.clearSessionAndGoAuth(this));
         findViewById(R.id.btnPrivacyPolicy).setOnClickListener(v -> showPrivacyDialog());
+
+        findViewById(R.id.btnTakeVehiclePhoto).setOnClickListener(v -> onClickCamera());
+        findViewById(R.id.btnPickVehiclePhoto).setOnClickListener(v -> pickGalleryLauncher.launch("image/*"));
+        findViewById(R.id.btnUseCurrentLocation).setOnClickListener(v -> onClickUseGps());
+
+        tvHostAvailFromDate.setOnClickListener(v -> showAvailDatePicker(true));
+        tvHostAvailToDate.setOnClickListener(v -> showAvailDatePicker(false));
+        tvHostAvailFromTime.setOnClickListener(v -> showAvailTimePicker(true));
+        tvHostAvailToTime.setOnClickListener(v -> showAvailTimePicker(false));
+
         btnSubmitListing.setOnClickListener(v -> submitListing());
 
         String tab = getIntent().getStringExtra("tab");
         switchMode("host".equals(tab));
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        executor.shutdownNow();
+    }
+
+    private void initDefaultAvailability() {
+        availFromCal.set(Calendar.HOUR_OF_DAY, 9);
+        availFromCal.set(Calendar.MINUTE, 0);
+        availToCal.setTimeInMillis(availFromCal.getTimeInMillis());
+        availToCal.add(Calendar.DAY_OF_MONTH, 7);
+        availToCal.set(Calendar.HOUR_OF_DAY, 21);
+        availToCal.set(Calendar.MINUTE, 0);
+
+        tvHostAvailFromDate.setText(dateFmt.format(availFromCal.getTime()));
+        tvHostAvailFromTime.setText(timeFmt.format(availFromCal.getTime()));
+        tvHostAvailToDate.setText(dateFmt.format(availToCal.getTime()));
+        tvHostAvailToTime.setText(timeFmt.format(availToCal.getTime()));
+    }
+
+    private void showAvailDatePicker(boolean isFrom) {
+        Calendar cal = isFrom ? availFromCal : availToCal;
+        DatePickerDialog dialog = new DatePickerDialog(
+                this,
+                R.style.Theme_Velorent_PickerDialog,
+                (view, y, m, d) -> {
+                    cal.set(Calendar.YEAR, y);
+                    cal.set(Calendar.MONTH, m);
+                    cal.set(Calendar.DAY_OF_MONTH, d);
+                    if (isFrom) {
+                        tvHostAvailFromDate.setText(dateFmt.format(availFromCal.getTime()));
+                        if (availToCal.getTimeInMillis() < availFromCal.getTimeInMillis()) {
+                            availToCal.setTimeInMillis(availFromCal.getTimeInMillis());
+                            availToCal.add(Calendar.DAY_OF_MONTH, 1);
+                            tvHostAvailToDate.setText(dateFmt.format(availToCal.getTime()));
+                        }
+                    } else {
+                        tvHostAvailToDate.setText(dateFmt.format(availToCal.getTime()));
+                    }
+                },
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH),
+                cal.get(Calendar.DAY_OF_MONTH)
+        );
+        long min = isFrom ? System.currentTimeMillis() - 1000L : availFromCal.getTimeInMillis();
+        dialog.getDatePicker().setMinDate(min);
+        dialog.show();
+    }
+
+    private void showAvailTimePicker(boolean isFrom) {
+        Calendar cal = isFrom ? availFromCal : availToCal;
+        new TimePickerDialog(
+                this,
+                R.style.Theme_Velorent_PickerDialog,
+                (view, hourOfDay, minute) -> {
+                    cal.set(Calendar.HOUR_OF_DAY, hourOfDay);
+                    cal.set(Calendar.MINUTE, minute);
+                    if (isFrom) tvHostAvailFromTime.setText(timeFmt.format(cal.getTime()));
+                    else tvHostAvailToTime.setText(timeFmt.format(cal.getTime()));
+                },
+                cal.get(Calendar.HOUR_OF_DAY),
+                cal.get(Calendar.MINUTE),
+                false
+        ).show();
+    }
+
+    private void onClickCamera() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            launchCamera();
+        } else {
+            cameraPermLauncher.launch(Manifest.permission.CAMERA);
+        }
+    }
+
+    private void launchCamera() {
+        try {
+            File photoFile = new File(getCacheDir(), "vehicle_" + System.currentTimeMillis() + ".jpg");
+            cameraPhotoUri = FileProvider.getUriForFile(this, BuildConfig.APPLICATION_ID + ".fileprovider", photoFile);
+            takePictureLauncher.launch(cameraPhotoUri);
+        } catch (Exception e) {
+            Toast.makeText(this, "Unable to open camera: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void processVehiclePhoto(Uri uri) {
+        tvHostPhotoStatus.setText("Optimizing photo...");
+        tvHostPhotoStatus.setTextColor(ContextCompat.getColor(this, R.color.neon_blue));
+        Glide.with(this).load(uri).centerCrop().into(ivHostPhotoPreview);
+
+        executor.execute(() -> {
+            String dataUri = ImageUtils.uriToCompressedDataUri(this, uri);
+            mainHandler.post(() -> {
+                if (dataUri != null) {
+                    capturedPhotoBase64 = dataUri;
+                    tvHostPhotoStatus.setText("Photo ready ✓");
+                    tvHostPhotoStatus.setTextColor(ContextCompat.getColor(this, R.color.success));
+                } else {
+                    capturedPhotoBase64 = null;
+                    tvHostPhotoStatus.setText("Failed to read photo. Try again.");
+                    tvHostPhotoStatus.setTextColor(ContextCompat.getColor(this, R.color.error));
+                }
+            });
+        });
+    }
+
+    private void onClickUseGps() {
+        boolean fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        if (fine || coarse) {
+            fetchCurrentLocation();
+        } else {
+            locationPermLauncher.launch(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+            });
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void fetchCurrentLocation() {
+        LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null) {
+            Toast.makeText(this, "Location service unavailable", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Location loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+        if (loc == null) loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+        if (loc == null) {
+            Toast.makeText(this, "Turn on GPS and try again, or enter location manually.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final double lat = loc.getLatitude();
+        final double lng = loc.getLongitude();
+        executor.execute(() -> {
+            String cityText = "";
+            String addrText = "";
+            try {
+                Geocoder geocoder = new Geocoder(this, Locale.getDefault());
+                List<Address> list = geocoder.getFromLocation(lat, lng, 1);
+                if (list != null && !list.isEmpty()) {
+                    Address a = list.get(0);
+                    cityText = a.getLocality() != null ? a.getLocality() : (a.getSubAdminArea() != null ? a.getSubAdminArea() : "");
+                    addrText = a.getAddressLine(0) != null ? a.getAddressLine(0) : "";
+                }
+            } catch (Exception ignored) {
+            }
+            final String finalCity = cityText;
+            final String finalAddr = addrText.isEmpty()
+                    ? String.format(Locale.US, "%.4f, %.4f", lat, lng)
+                    : addrText;
+            mainHandler.post(() -> {
+                if (!finalCity.isEmpty()) etHostCity.setText(finalCity);
+                etHostPickupAddress.setText(finalAddr);
+                Toast.makeText(this, "Location filled from GPS", Toast.LENGTH_SHORT).show();
+            });
+        });
     }
 
     private void setupDarkSpinner(Spinner spinner, String[] items) {
@@ -214,9 +461,9 @@ public class ProfileActivity extends AppCompatActivity {
         new AlertDialog.Builder(this, R.style.Theme_Velorent_Dialog)
                 .setTitle("Velorent v" + BuildConfig.VERSION_NAME)
                 .setMessage("Privacy & Data Policy:\n\n"
-                        + "• We store your name, email, phone number, and booking history solely to operate vehicle rentals and host listings.\n"
+                        + "• We store your name, email, phone number, driver license verification, and booking history solely to operate vehicle rentals and host listings.\n"
                         + "• Passwords are encrypted with bcrypt and sessions use JWT over HTTPS.\n"
-                        + "• Payment details entered at checkout are used only to record your booking payment method.\n"
+                        + "• Online payments are processed securely via Razorpay / UPI.\n"
                         + "• You can delete your vehicle listings or cancel bookings at any time.")
                 .setPositiveButton("Close", null)
                 .show();
@@ -358,22 +605,32 @@ public class ProfileActivity extends AppCompatActivity {
     }
 
     private void submitListing() {
+        if (capturedPhotoBase64 == null || capturedPhotoBase64.isEmpty()) {
+            Toast.makeText(this, "Please click or select a photo of your vehicle first", Toast.LENGTH_LONG).show();
+            return;
+        }
+
         String vName = etHostVehicleName.getText().toString().trim();
         String model = etHostModel.getText().toString().trim();
+        String regNo = etHostRegistration.getText().toString().trim().toUpperCase(Locale.ROOT);
         String city = etHostCity.getText().toString().trim();
+        String pickupAddr = etHostPickupAddress.getText().toString().trim();
         String pDay = etPriceDay.getText().toString().trim();
         String pHour = etPriceHour.getText().toString().trim();
         String seatsStr = etHostSeats.getText().toString().trim();
         String yearStr = etHostYear.getText().toString().trim();
         String mileage = etHostMileage.getText().toString().trim();
-        String imageUrl = etHostImageUrl.getText().toString().trim();
         String desc = etHostDescription.getText().toString().trim();
         String cat = spinnerCategory.getSelectedItem().toString();
         String fuel = spinnerFuelType.getSelectedItem().toString();
         String trans = spinnerTransmission.getSelectedItem().toString();
 
-        if (vName.isEmpty() || model.isEmpty() || city.isEmpty() || pDay.isEmpty()) {
-            Toast.makeText(this, "Please fill in vehicle name, model, city, and daily price", Toast.LENGTH_SHORT).show();
+        if (vName.isEmpty() || model.isEmpty() || regNo.length() < 4 || city.isEmpty() || pickupAddr.isEmpty() || pDay.isEmpty()) {
+            Toast.makeText(this, "Please fill in vehicle name, model, plate number, city, pickup address, and daily rate", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!chkHostRcValid.isChecked() || !chkHostInsuranceValid.isChecked() || !chkHostTerms.isChecked()) {
+            Toast.makeText(this, "Please confirm all Host Formalities (RC, Insurance, and Terms)", Toast.LENGTH_LONG).show();
             return;
         }
 
@@ -396,12 +653,16 @@ public class ProfileActivity extends AppCompatActivity {
             return;
         }
 
+        String availFrom = tvHostAvailFromDate.getText() + ", " + tvHostAvailFromTime.getText();
+        String availTo = tvHostAvailToDate.getText() + ", " + tvHostAvailToTime.getText();
+
         hostProgress.setVisibility(View.VISIBLE);
         btnSubmitListing.setEnabled(false);
 
         Map<String, Object> body = new HashMap<>();
         body.put("name", vName);
         body.put("model", model);
+        body.put("registrationNumber", regNo);
         body.put("category", cat);
         body.put("fuelType", fuel);
         body.put("transmission", trans);
@@ -409,9 +670,14 @@ public class ProfileActivity extends AppCompatActivity {
         body.put("year", year);
         body.put("mileage", mileage.isEmpty() ? "N/A" : mileage);
         body.put("city", city);
+        body.put("pickupAddress", pickupAddr);
+        body.put("availableFrom", availFrom);
+        body.put("availableTo", availTo);
+        body.put("rcVerified", true);
+        body.put("insuranceValid", true);
         body.put("pricePerDay", priceDay);
         body.put("pricePerHour", priceHour);
-        body.put("imageUrl", imageUrl);
+        body.put("imageBase64", capturedPhotoBase64);
         body.put("description", desc);
 
         ApiClient.getService().createVehicle(token, body).enqueue(new Callback<Models.VehicleResponse>() {
@@ -444,14 +710,22 @@ public class ProfileActivity extends AppCompatActivity {
     }
 
     private void clearHostForm() {
+        capturedPhotoBase64 = null;
+        ivHostPhotoPreview.setImageResource(R.drawable.ic_car_placeholder);
+        tvHostPhotoStatus.setText("Tap Camera to click a live photo of your vehicle");
+        tvHostPhotoStatus.setTextColor(ContextCompat.getColor(this, R.color.text_hint));
         etHostVehicleName.setText("");
         etHostModel.setText("");
+        etHostRegistration.setText("");
         etHostCity.setText("");
+        etHostPickupAddress.setText("");
         etPriceDay.setText("");
         etPriceHour.setText("");
         etHostMileage.setText("");
-        etHostImageUrl.setText("");
         etHostDescription.setText("");
+        chkHostRcValid.setChecked(false);
+        chkHostInsuranceValid.setChecked(false);
+        chkHostTerms.setChecked(false);
     }
 
     interface BookingCancelListener {
@@ -490,6 +764,10 @@ public class ProfileActivity extends AppCompatActivity {
             h.tvId.setText("#" + shortId);
             h.tvVehicle.setText(b.vehicleName != null ? b.vehicleName : "Vehicle");
             h.tvDates.setText(b.pickupDate + " – " + b.dropoffDate);
+            h.tvPickup.setText("Pickup: " + (b.pickupAddress != null && !b.pickupAddress.isEmpty() ? b.pickupAddress : b.vehicleCity));
+            String payLabel = (b.paymentMethod != null ? b.paymentMethod : "Paid")
+                    + (b.paymentId != null && !b.paymentId.isEmpty() ? " • " + b.paymentId : "");
+            h.tvPaymentInfo.setText("Paid via " + payLabel);
             h.tvTotal.setText(UiUtils.formatInr(b.totalAmount));
 
             boolean confirmed = "confirmed".equalsIgnoreCase(b.status);
@@ -510,7 +788,7 @@ public class ProfileActivity extends AppCompatActivity {
         }
 
         static class VH extends RecyclerView.ViewHolder {
-            TextView tvId, tvVehicle, tvDates, tvTotal, tvStatus;
+            TextView tvId, tvVehicle, tvDates, tvPickup, tvPaymentInfo, tvTotal, tvStatus;
             Button btnCancel;
 
             VH(View v) {
@@ -518,6 +796,8 @@ public class ProfileActivity extends AppCompatActivity {
                 tvId = v.findViewById(R.id.tvBookingId);
                 tvVehicle = v.findViewById(R.id.tvBookingVehicle);
                 tvDates = v.findViewById(R.id.tvBookingDates);
+                tvPickup = v.findViewById(R.id.tvBookingPickup);
+                tvPaymentInfo = v.findViewById(R.id.tvBookingPaymentInfo);
                 tvTotal = v.findViewById(R.id.tvBookingTotal);
                 tvStatus = v.findViewById(R.id.tvBookingStatus);
                 btnCancel = v.findViewById(R.id.btnCancelBooking);
@@ -551,7 +831,9 @@ public class ProfileActivity extends AppCompatActivity {
         public void onBindViewHolder(@NonNull VH h, int pos) {
             Models.Vehicle v = data.get(pos);
             h.tvName.setText(v.name);
-            h.tvMeta.setText(v.category + " • " + v.city + " • " + UiUtils.formatInr(v.pricePerDay) + "/day");
+            String plate = (v.registrationNumber != null && !v.registrationNumber.isEmpty())
+                    ? " • " + v.registrationNumber : "";
+            h.tvMeta.setText(v.category + " • " + v.city + plate + " • " + UiUtils.formatInr(v.pricePerDay) + "/day");
             h.tvStatus.setText(v.isAvailable ? R.string.available : R.string.booked);
             h.tvStatus.setBackgroundResource(v.isAvailable
                     ? R.drawable.bg_badge_available

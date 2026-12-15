@@ -44,3 +44,13 @@
     **[] $VALUES;
     public *;
 }
+
+# Razorpay Checkout SDK
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepattributes JavascriptInterface
+-keep class com.razorpay.** { *; }
+-dontwarn com.razorpay.**
+-keep class * implements com.razorpay.PaymentResultWithDataListener { *; }
+-keep class * implements com.razorpay.PaymentResultListener { *; }

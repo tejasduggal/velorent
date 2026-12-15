@@ -67,9 +67,25 @@ function patchModels() {
       return true;
     })
   });
-  Vehicle.findById = async (id) => vehicles.find((v) => v._id === String(id)) || null;
+  Vehicle.findById = (id) => {
+    const found = vehicles.find((v) => v._id === String(id)) || null;
+    if (!found) {
+      const p = Promise.resolve(null);
+      p.select = async () => null;
+      return p;
+    }
+    const p = Promise.resolve(found);
+    p.select = async () => found;
+    return p;
+  };
   Vehicle.create = async (doc) => {
     const v = { _id: makeId(), isAvailable: true, ...doc, createdAt: new Date() };
+    v.save = async function () {
+      const idx = vehicles.findIndex((x) => x._id === this._id);
+      if (idx >= 0) vehicles[idx] = { ...this };
+      return this;
+    };
+    v.toObject = function () { return { ...this }; };
     vehicles.push(v);
     return v;
   };
@@ -209,7 +225,22 @@ test("Health + Auth + Vehicle + Atomic Booking + Cancel end-to-end flow", async 
   assert.equal(updated.status, 200);
   assert.equal(updated.json.user.name, "Aarav M.");
 
-  // 5. Host creates vehicle
+  // 5. Host vehicle upload requires photo + formalities
+  const noPhotoVehicle = await req("POST", "/api/vehicles", {
+    name: "Hyundai Ioniq 5",
+    model: "Ioniq 5 2024",
+    category: "Electric",
+    city: "Bangalore",
+    pickupAddress: "Indiranagar 100ft Road",
+    registrationNumber: "KA01EV1234",
+    availableFrom: "15 Dec 2026, 09:00 AM",
+    availableTo: "25 Dec 2026, 09:00 PM",
+    rcVerified: true,
+    insuranceValid: true,
+    pricePerDay: 4200
+  }, token);
+  assert.equal(noPhotoVehicle.status, 400);
+
   const createdVehicle = await req("POST", "/api/vehicles", {
     name: "Hyundai Ioniq 5",
     model: "Ioniq 5 2024",
@@ -218,28 +249,74 @@ test("Health + Auth + Vehicle + Atomic Booking + Cancel end-to-end flow", async 
     seats: 5,
     transmission: "Automatic",
     city: "Bangalore",
+    pickupAddress: "Indiranagar 100ft Road",
+    registrationNumber: "KA01EV1234",
+    availableFrom: "15 Dec 2026, 09:00 AM",
+    availableTo: "25 Dec 2026, 09:00 PM",
+    rcVerified: true,
+    insuranceValid: true,
     pricePerDay: 4200,
-    pricePerHour: 700
+    pricePerHour: 700,
+    imageBase64: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/"
   }, token);
   assert.equal(createdVehicle.status, 201);
   const vehicleId = createdVehicle.json.vehicle._id;
+  assert.ok(createdVehicle.json.vehicle.imageUrl.includes(`/api/vehicles/${vehicleId}/image`));
+
+  // 5b. Vehicle image endpoint serves binary image
+  const imgRes = await fetch(`${baseUrl}/api/vehicles/${vehicleId}/image`);
+  assert.equal(imgRes.status, 200);
+  assert.equal(imgRes.headers.get("content-type"), "image/jpeg");
 
   // 6. Public listing includes new vehicle
   const list1 = await req("GET", "/api/vehicles");
   assert.equal(list1.status, 200);
   assert.equal(list1.json.vehicles.length, 1);
 
-  // 7. Book vehicle
-  const book1 = await req("POST", "/api/bookings", {
+  // 7. Payment order + Razorpay signature verification booking
+  const crypto = require("node:crypto");
+  process.env.RAZORPAY_KEY_SECRET = "test_rzp_secret";
+  const orderRes = await req("POST", "/api/payments/create-order", {
+    vehicleId,
+    totalAmount: 4956,
+    driverLicense: "KA0120200012345"
+  }, token);
+  assert.equal(orderRes.status, 200);
+
+  const badSig = await req("POST", "/api/payments/verify-and-book", {
     vehicleId,
     vehicleName: "Hyundai Ioniq 5",
     durationType: "daily",
-    pickupDate: "12 Dec 2026",
-    dropoffDate: "13 Dec 2026",
+    pickupDate: "15 Dec 2026, 09:00 AM",
+    dropoffDate: "16 Dec 2026, 09:00 AM",
     totalAmount: 4956,
-    paymentMethod: "UPI"
+    paymentMethod: "Razorpay",
+    driverLicense: "KA0120200012345",
+    razorpayOrderId: "order_test_1",
+    razorpayPaymentId: "pay_test_1",
+    razorpaySignature: "invalid_sig"
+  }, token);
+  assert.equal(badSig.status, 400);
+
+  const validSig = crypto
+    .createHmac("sha256", "test_rzp_secret")
+    .update("order_test_1|pay_test_1")
+    .digest("hex");
+  const book1 = await req("POST", "/api/payments/verify-and-book", {
+    vehicleId,
+    vehicleName: "Hyundai Ioniq 5",
+    durationType: "daily",
+    pickupDate: "15 Dec 2026, 09:00 AM",
+    dropoffDate: "16 Dec 2026, 09:00 AM",
+    totalAmount: 4956,
+    paymentMethod: "Razorpay",
+    driverLicense: "KA0120200012345",
+    razorpayOrderId: "order_test_1",
+    razorpayPaymentId: "pay_test_1",
+    razorpaySignature: validSig
   }, token);
   assert.equal(book1.status, 201);
+  assert.equal(book1.json.booking.paymentId, "pay_test_1");
   const bookingId = book1.json.booking._id;
 
   // 8. Double-booking blocked with 409

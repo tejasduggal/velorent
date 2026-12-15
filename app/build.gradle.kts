@@ -23,8 +23,8 @@ android {
         applicationId = "com.velorent.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -84,6 +84,9 @@ dependencies {
     // Glide
     implementation("com.github.bumptech.glide:glide:4.16.0")
     annotationProcessor("com.github.bumptech.glide:compiler:4.16.0")
+
+    // Razorpay Payment Gateway SDK (UPI, Cards, Netbanking, Wallets)
+    implementation("com.razorpay:checkout:1.6.41")
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.ext.junit)

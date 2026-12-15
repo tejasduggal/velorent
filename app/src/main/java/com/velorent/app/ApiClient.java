@@ -38,9 +38,9 @@ public class ApiClient {
                     : HttpLoggingInterceptor.Level.NONE);
 
             OkHttpClient client = new OkHttpClient.Builder()
-                    .connectTimeout(15, TimeUnit.SECONDS)
-                    .readTimeout(20, TimeUnit.SECONDS)
-                    .writeTimeout(20, TimeUnit.SECONDS)
+                    .connectTimeout(20, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .writeTimeout(45, TimeUnit.SECONDS)
                     .addInterceptor(logging)
                     .build();
 
@@ -114,6 +114,16 @@ public class ApiClient {
         Call<Models.GenericResponse> deleteVehicle(
                 @Header("Authorization") String token,
                 @Path("id") String id);
+
+        @POST("api/payments/create-order")
+        Call<Models.CreateOrderResponse> createPaymentOrder(
+                @Header("Authorization") String token,
+                @Body Map<String, Object> body);
+
+        @POST("api/payments/verify-and-book")
+        Call<Models.BookingResponse> verifyAndBook(
+                @Header("Authorization") String token,
+                @Body Map<String, Object> body);
 
         @POST("api/bookings")
         Call<Models.BookingResponse> createBooking(

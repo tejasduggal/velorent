@@ -56,10 +56,28 @@
         android:id="@+id/tvBookingDates"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="10dp"
+        android:layout_marginBottom="4dp"
         android:text="12 Dec 2026 - 13 Dec 2026"
         android:textColor="@color/text_secondary"
         android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/tvBookingPickup"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="4dp"
+        android:text="Pickup: Mumbai"
+        android:textColor="@color/text_hint"
+        android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/tvBookingPaymentInfo"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:text="Paid via Razorpay"
+        android:textColor="@color/neon_blue"
+        android:textSize="12sp" />
 
     <!-- Divider -->
     <View

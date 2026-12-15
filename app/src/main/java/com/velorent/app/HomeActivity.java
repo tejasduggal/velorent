@@ -282,6 +282,12 @@ public class HomeActivity extends AppCompatActivity {
                 intent.putExtra("mileage", v.mileage);
                 intent.putExtra("year", v.year);
                 intent.putExtra("city", v.city);
+                intent.putExtra("pickupAddress", v.pickupAddress);
+                intent.putExtra("registrationNumber", v.registrationNumber);
+                intent.putExtra("availableFrom", v.availableFrom);
+                intent.putExtra("availableTo", v.availableTo);
+                intent.putExtra("rcVerified", v.rcVerified);
+                intent.putExtra("insuranceValid", v.insuranceValid);
                 intent.putExtra("description", v.description);
                 intent.putExtra("pricePerDay", v.pricePerDay);
                 intent.putExtra("pricePerHour", v.pricePerHour);
