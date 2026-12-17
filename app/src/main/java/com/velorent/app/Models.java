@@ -29,30 +29,52 @@ public class Models {
         @SerializedName("registrationNumber") public String  registrationNumber;
         @SerializedName("availableFrom")      public String  availableFrom;
         @SerializedName("availableTo")        public String  availableTo;
+        @SerializedName("availableFromMs")    public long    availableFromMs;
+        @SerializedName("availableToMs")      public long    availableToMs;
+        @SerializedName("allowedBookingType") public String  allowedBookingType;
         @SerializedName("rcVerified")         public boolean rcVerified;
         @SerializedName("insuranceValid")     public boolean insuranceValid;
         @SerializedName("description")        public String  description;
         @SerializedName("pricePerDay")        public double  pricePerDay;
         @SerializedName("pricePerHour")       public double  pricePerHour;
+        @SerializedName("securityDeposit")    public double  securityDeposit;
         @SerializedName("imageUrl")           public String  imageUrl;
         @SerializedName("isAvailable")        public boolean isAvailable;
         @SerializedName("hostId")             public String  hostId;
         public transient boolean isOfflineDemo = false;
+
+        public String getNormalizedBookingType() {
+            if ("daily".equalsIgnoreCase(allowedBookingType)) return "daily";
+            if ("hourly".equalsIgnoreCase(allowedBookingType)) return "hourly";
+            return "both";
+        }
+
+        public String getBookingTypeLabel() {
+            return UiUtils.formatBookingTypeLabel(allowedBookingType);
+        }
     }
 
     public static class Booking {
-        @SerializedName("_id")             public String id;
-        @SerializedName("vehicleId")       public String vehicleId;
-        @SerializedName("vehicleName")     public String vehicleName;
-        @SerializedName("vehicleCategory") public String vehicleCategory;
-        @SerializedName("vehicleCity")     public String vehicleCity;
-        @SerializedName("pickupAddress")   public String pickupAddress;
-        @SerializedName("driverLicense")   public String driverLicense;
-        @SerializedName("userId")          public String userId;
-        @SerializedName("durationType")    public String durationType;
-        @SerializedName("pickupDate")      public String pickupDate;
-        @SerializedName("dropoffDate")     public String dropoffDate;
-        @SerializedName("totalAmount")     public double totalAmount;
+        @SerializedName("_id")                public String id;
+        @SerializedName("vehicleId")          public String vehicleId;
+        @SerializedName("vehicleName")        public String vehicleName;
+        @SerializedName("vehicleCategory")    public String vehicleCategory;
+        @SerializedName("vehicleCity")        public String vehicleCity;
+        @SerializedName("pickupAddress")      public String pickupAddress;
+        @SerializedName("driverLicense")      public String driverLicense;
+        @SerializedName("idProofType")        public String idProofType;
+        @SerializedName("idProofNumber")      public String idProofNumber;
+        @SerializedName("idProofMasked")      public String idProofMasked;
+        @SerializedName("idProofImageUrl")    public String idProofImageUrl;
+        @SerializedName("userId")             public String userId;
+        @SerializedName("durationType")       public String durationType;
+        @SerializedName("pickupDate")         public String pickupDate;
+        @SerializedName("dropoffDate")        public String dropoffDate;
+        @SerializedName("pickupTimestampMs")  public long   pickupTimestampMs;
+        @SerializedName("dropoffTimestampMs") public long   dropoffTimestampMs;
+        @SerializedName("rentalHours")        public int    rentalHours;
+        @SerializedName("securityDeposit")    public double securityDeposit;
+        @SerializedName("totalAmount")        public double totalAmount;
         @SerializedName("paymentMethod")   public String paymentMethod;
         @SerializedName("paymentStatus")   public String paymentStatus;
         @SerializedName("paymentId")       public String paymentId;

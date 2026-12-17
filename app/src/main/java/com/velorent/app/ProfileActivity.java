@@ -55,8 +55,8 @@ import retrofit2.Response;
 
 public class ProfileActivity extends AppCompatActivity {
 
-    private LinearLayout renterSection, hostSection;
-    private Button btnRenterMode, btnHostMode, btnSubmitListing;
+    private LinearLayout renterSection, hostSection, layoutPriceDayContainer, layoutPriceHourContainer;
+    private Button btnRenterMode, btnHostMode, btnHostModeBoth, btnHostModeDaily, btnHostModeHourly, btnSubmitListing;
     private RecyclerView rvBookings, rvMyListings;
     private TextView tvNoBookings, tvNoListings, tvProfileName, tvProfileEmail, tvProfilePhone, tvProfileInitial;
     private ProgressBar bookingsProgress, hostProgress;
@@ -64,10 +64,11 @@ public class ProfileActivity extends AppCompatActivity {
     private ImageView ivHostPhotoPreview;
     private TextView tvHostPhotoStatus;
     private EditText etHostVehicleName, etHostModel, etHostRegistration, etHostCity, etHostPickupAddress;
-    private EditText etPriceDay, etPriceHour, etHostSeats, etHostYear, etHostMileage, etHostDescription;
+    private EditText etPriceDay, etPriceHour, etSecurityDeposit, etHostSeats, etHostYear, etHostMileage, etHostDescription;
     private TextView tvHostAvailFromDate, tvHostAvailFromTime, tvHostAvailToDate, tvHostAvailToTime;
     private CheckBox chkHostRcValid, chkHostInsuranceValid, chkHostTerms;
     private Spinner spinnerCategory, spinnerFuelType, spinnerTransmission;
+    private String selectedBookingMode = "both";
 
     private final Calendar availFromCal = Calendar.getInstance();
     private final Calendar availToCal = Calendar.getInstance();
@@ -148,8 +149,14 @@ public class ProfileActivity extends AppCompatActivity {
         tvHostAvailFromTime = findViewById(R.id.tvHostAvailFromTime);
         tvHostAvailToDate = findViewById(R.id.tvHostAvailToDate);
         tvHostAvailToTime = findViewById(R.id.tvHostAvailToTime);
+        btnHostModeBoth = findViewById(R.id.btnHostModeBoth);
+        btnHostModeDaily = findViewById(R.id.btnHostModeDaily);
+        btnHostModeHourly = findViewById(R.id.btnHostModeHourly);
+        layoutPriceDayContainer = findViewById(R.id.layoutPriceDayContainer);
+        layoutPriceHourContainer = findViewById(R.id.layoutPriceHourContainer);
         etPriceDay = findViewById(R.id.etPriceDay);
         etPriceHour = findViewById(R.id.etPriceHour);
+        etSecurityDeposit = findViewById(R.id.etSecurityDeposit);
         etHostSeats = findViewById(R.id.etHostSeats);
         etHostYear = findViewById(R.id.etHostYear);
         etHostMileage = findViewById(R.id.etHostMileage);
@@ -188,6 +195,11 @@ public class ProfileActivity extends AppCompatActivity {
         tvHostAvailFromTime.setOnClickListener(v -> showAvailTimePicker(true));
         tvHostAvailToTime.setOnClickListener(v -> showAvailTimePicker(false));
 
+        btnHostModeBoth.setOnClickListener(v -> setHostBookingMode("both"));
+        btnHostModeDaily.setOnClickListener(v -> setHostBookingMode("daily"));
+        btnHostModeHourly.setOnClickListener(v -> setHostBookingMode("hourly"));
+        setHostBookingMode("both");
+
         btnSubmitListing.setOnClickListener(v -> submitListing());
 
         String tab = getIntent().getStringExtra("tab");
@@ -201,17 +213,39 @@ public class ProfileActivity extends AppCompatActivity {
     }
 
     private void initDefaultAvailability() {
-        availFromCal.set(Calendar.HOUR_OF_DAY, 9);
+        availFromCal.setTimeInMillis(System.currentTimeMillis());
+        availFromCal.add(Calendar.HOUR_OF_DAY, 1);
         availFromCal.set(Calendar.MINUTE, 0);
+        availFromCal.set(Calendar.SECOND, 0);
+        availFromCal.set(Calendar.MILLISECOND, 0);
+
         availToCal.setTimeInMillis(availFromCal.getTimeInMillis());
         availToCal.add(Calendar.DAY_OF_MONTH, 7);
         availToCal.set(Calendar.HOUR_OF_DAY, 21);
         availToCal.set(Calendar.MINUTE, 0);
+        availToCal.set(Calendar.SECOND, 0);
+        availToCal.set(Calendar.MILLISECOND, 0);
 
         tvHostAvailFromDate.setText(dateFmt.format(availFromCal.getTime()));
         tvHostAvailFromTime.setText(timeFmt.format(availFromCal.getTime()));
         tvHostAvailToDate.setText(dateFmt.format(availToCal.getTime()));
         tvHostAvailToTime.setText(timeFmt.format(availToCal.getTime()));
+    }
+
+    private void setHostBookingMode(String mode) {
+        selectedBookingMode = mode;
+        Button active = "daily".equals(mode) ? btnHostModeDaily
+                : ("hourly".equals(mode) ? btnHostModeHourly : btnHostModeBoth);
+        UiUtils.styleSegmentGroup(this, active, btnHostModeBoth, btnHostModeDaily, btnHostModeHourly);
+
+        boolean showDay = !"hourly".equals(mode);
+        boolean showHour = !"daily".equals(mode);
+        layoutPriceDayContainer.setVisibility(showDay ? View.VISIBLE : View.GONE);
+        layoutPriceHourContainer.setVisibility(showHour ? View.VISIBLE : View.GONE);
+
+        LinearLayout.LayoutParams dayLp = (LinearLayout.LayoutParams) layoutPriceDayContainer.getLayoutParams();
+        dayLp.setMarginEnd(showDay && showHour ? (int) (8 * getResources().getDisplayMetrics().density) : 0);
+        layoutPriceDayContainer.setLayoutParams(dayLp);
     }
 
     private void showAvailDatePicker(boolean isFrom) {
@@ -251,6 +285,8 @@ public class ProfileActivity extends AppCompatActivity {
                 (view, hourOfDay, minute) -> {
                     cal.set(Calendar.HOUR_OF_DAY, hourOfDay);
                     cal.set(Calendar.MINUTE, minute);
+                    cal.set(Calendar.SECOND, 0);
+                    cal.set(Calendar.MILLISECOND, 0);
                     if (isFrom) tvHostAvailFromTime.setText(timeFmt.format(cal.getTime()));
                     else tvHostAvailToTime.setText(timeFmt.format(cal.getTime()));
                 },
@@ -461,7 +497,7 @@ public class ProfileActivity extends AppCompatActivity {
         new AlertDialog.Builder(this, R.style.Theme_Velorent_Dialog)
                 .setTitle("Velorent v" + BuildConfig.VERSION_NAME)
                 .setMessage("Privacy & Data Policy:\n\n"
-                        + "• We store your name, email, phone number, driver license verification, and booking history solely to operate vehicle rentals and host listings.\n"
+                        + "• We store your name, email, phone number, masked ID verification (DL / Aadhaar / PAN + protected upload), and booking history solely to operate vehicle rentals and host listings.\n"
                         + "• Passwords are encrypted with bcrypt and sessions use JWT over HTTPS.\n"
                         + "• Online payments are processed securely via Razorpay / UPI.\n"
                         + "• You can delete your vehicle listings or cancel bookings at any time.")
@@ -617,6 +653,7 @@ public class ProfileActivity extends AppCompatActivity {
         String pickupAddr = etHostPickupAddress.getText().toString().trim();
         String pDay = etPriceDay.getText().toString().trim();
         String pHour = etPriceHour.getText().toString().trim();
+        String depStr = etSecurityDeposit.getText().toString().trim();
         String seatsStr = etHostSeats.getText().toString().trim();
         String yearStr = etHostYear.getText().toString().trim();
         String mileage = etHostMileage.getText().toString().trim();
@@ -625,8 +662,15 @@ public class ProfileActivity extends AppCompatActivity {
         String fuel = spinnerFuelType.getSelectedItem().toString();
         String trans = spinnerTransmission.getSelectedItem().toString();
 
-        if (vName.isEmpty() || model.isEmpty() || regNo.length() < 4 || city.isEmpty() || pickupAddr.isEmpty() || pDay.isEmpty()) {
-            Toast.makeText(this, "Please fill in vehicle name, model, plate number, city, pickup address, and daily rate", Toast.LENGTH_LONG).show();
+        boolean requireDay = !"hourly".equals(selectedBookingMode);
+        boolean requireHour = !"daily".equals(selectedBookingMode);
+
+        if (vName.isEmpty() || model.isEmpty() || regNo.length() < 4 || city.isEmpty() || pickupAddr.isEmpty()) {
+            Toast.makeText(this, "Please fill in vehicle name, model, plate number, city, and pickup address", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if ((requireDay && pDay.isEmpty()) || (requireHour && pHour.isEmpty())) {
+            Toast.makeText(this, "Enter the exact rental rate for your selected booking type", Toast.LENGTH_LONG).show();
             return;
         }
         if (!chkHostRcValid.isChecked() || !chkHostInsuranceValid.isChecked() || !chkHostTerms.isChecked()) {
@@ -634,22 +678,39 @@ public class ProfileActivity extends AppCompatActivity {
             return;
         }
 
-        double priceDay;
-        double priceHour;
-        int seats = 5;
-        int year = 2024;
-        try {
-            priceDay = Double.parseDouble(pDay);
-            priceHour = pHour.isEmpty() ? Math.round(priceDay / 6.0) : Double.parseDouble(pHour);
-            if (!seatsStr.isEmpty()) seats = Integer.parseInt(seatsStr);
-            if (!yearStr.isEmpty()) year = Integer.parseInt(yearStr);
-        } catch (NumberFormatException e) {
-            Toast.makeText(this, "Enter valid numeric values for price, seats, and year", Toast.LENGTH_SHORT).show();
+        long availFromMs = availFromCal.getTimeInMillis();
+        long availToMs = availToCal.getTimeInMillis();
+        if (availToMs - availFromMs < 60L * 60L * 1000L) {
+            Toast.makeText(this, "Availability end date & time must be at least 1 hour after start", Toast.LENGTH_LONG).show();
             return;
         }
 
-        if (priceDay <= 0) {
-            etPriceDay.setError("Price must be > 0");
+        double priceDay = 0;
+        double priceHour = 0;
+        double deposit = 0;
+        int seats = 5;
+        int year = 2024;
+        try {
+            if (requireDay) priceDay = Double.parseDouble(pDay);
+            if (requireHour) priceHour = Double.parseDouble(pHour);
+            if (!depStr.isEmpty()) deposit = Double.parseDouble(depStr);
+            if (!seatsStr.isEmpty()) seats = Integer.parseInt(seatsStr);
+            if (!yearStr.isEmpty()) year = Integer.parseInt(yearStr);
+        } catch (NumberFormatException e) {
+            Toast.makeText(this, "Enter valid numeric values for rates, deposit, seats, and year", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        if (requireDay && priceDay <= 0) {
+            etPriceDay.setError("Daily rate must be > 0");
+            return;
+        }
+        if (requireHour && priceHour <= 0) {
+            etPriceHour.setError("Hourly rate must be > 0");
+            return;
+        }
+        if (deposit < 0) {
+            etSecurityDeposit.setError("Deposit cannot be negative");
             return;
         }
 
@@ -673,10 +734,14 @@ public class ProfileActivity extends AppCompatActivity {
         body.put("pickupAddress", pickupAddr);
         body.put("availableFrom", availFrom);
         body.put("availableTo", availTo);
+        body.put("availableFromMs", availFromMs);
+        body.put("availableToMs", availToMs);
+        body.put("allowedBookingType", selectedBookingMode);
         body.put("rcVerified", true);
         body.put("insuranceValid", true);
         body.put("pricePerDay", priceDay);
         body.put("pricePerHour", priceHour);
+        body.put("securityDeposit", deposit);
         body.put("imageBase64", capturedPhotoBase64);
         body.put("description", desc);
 
@@ -721,8 +786,11 @@ public class ProfileActivity extends AppCompatActivity {
         etHostPickupAddress.setText("");
         etPriceDay.setText("");
         etPriceHour.setText("");
+        etSecurityDeposit.setText("");
         etHostMileage.setText("");
         etHostDescription.setText("");
+        setHostBookingMode("both");
+        initDefaultAvailability();
         chkHostRcValid.setChecked(false);
         chkHostInsuranceValid.setChecked(false);
         chkHostTerms.setChecked(false);
@@ -767,7 +835,10 @@ public class ProfileActivity extends AppCompatActivity {
             h.tvPickup.setText("Pickup: " + (b.pickupAddress != null && !b.pickupAddress.isEmpty() ? b.pickupAddress : b.vehicleCity));
             String payLabel = (b.paymentMethod != null ? b.paymentMethod : "Paid")
                     + (b.paymentId != null && !b.paymentId.isEmpty() ? " • " + b.paymentId : "");
-            h.tvPaymentInfo.setText("Paid via " + payLabel);
+            String idLabel = (b.idProofMasked != null && !b.idProofMasked.isEmpty())
+                    ? "\nID Verified: " + (b.idProofType != null ? b.idProofType : "ID") + " (" + b.idProofMasked + ")"
+                    : "";
+            h.tvPaymentInfo.setText("Paid via " + payLabel + idLabel);
             h.tvTotal.setText(UiUtils.formatInr(b.totalAmount));
 
             boolean confirmed = "confirmed".equalsIgnoreCase(b.status);
@@ -833,7 +904,16 @@ public class ProfileActivity extends AppCompatActivity {
             h.tvName.setText(v.name);
             String plate = (v.registrationNumber != null && !v.registrationNumber.isEmpty())
                     ? " • " + v.registrationNumber : "";
-            h.tvMeta.setText(v.category + " • " + v.city + plate + " • " + UiUtils.formatInr(v.pricePerDay) + "/day");
+            String mode = v.getNormalizedBookingType();
+            String rateLabel = "hourly".equals(mode)
+                    ? UiUtils.formatInr(v.pricePerHour) + "/hr"
+                    : ("daily".equals(mode)
+                            ? UiUtils.formatInr(v.pricePerDay) + "/day"
+                            : UiUtils.formatInr(v.pricePerDay) + "/day • " + UiUtils.formatInr(v.pricePerHour) + "/hr");
+            String scheduleLine = (v.availableFrom != null && !v.availableFrom.isEmpty() && v.availableTo != null && !v.availableTo.isEmpty())
+                    ? "\nSchedule (" + v.getBookingTypeLabel() + "): " + v.availableFrom + " → " + v.availableTo
+                    : "\nMode: " + v.getBookingTypeLabel();
+            h.tvMeta.setText(v.category + " • " + v.city + plate + " • " + rateLabel + scheduleLine);
             h.tvStatus.setText(v.isAvailable ? R.string.available : R.string.booked);
             h.tvStatus.setBackgroundResource(v.isAvailable
                     ? R.drawable.bg_badge_available

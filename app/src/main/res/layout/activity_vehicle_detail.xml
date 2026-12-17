@@ -410,6 +410,26 @@
                     android:textSize="13sp" />
 
                 <TextView
+                    android:id="@+id/tvDetailBookingMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:text="Allowed Booking: Daily &amp; Hourly"
+                    android:textColor="@color/neon_blue"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvDetailDeposit"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:text="Refundable Deposit: ₹0"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <TextView
                     android:id="@+id/tvDetailRegNumber"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -465,6 +485,15 @@
                     android:textSize="13sp"
                     app:backgroundTint="@null" />
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvDetailBookingNotice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:text="Available for Daily &amp; Hourly bookings"
+                android:textColor="@color/text_hint"
+                android:textSize="12sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"

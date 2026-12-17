@@ -8,19 +8,20 @@ Live Serverless API (Vercel + MongoDB Atlas):
 
 ---
 
-## Features (`v1.2.0`)
+## Features (`v1.3.0`)
 - **Material 3 Dark Theme:** Enforced midnight-blue & neon-accent UI across every screen, dialog, date/time picker, and spinner.
 - **Email OTP Sign-Up Verification:** 6-digit OTP sent via `nodemailer` SMTP with expiry & resend cooldown.
 - **Payment Gateway:** Official **Razorpay Checkout** SDK (UPI, GPay, PhonePe, Cards, Netbanking) with server-side HMAC-SHA256 signature verification and Direct UPI fallback.
 - **Host Mode Onboarding & Formalities:**
   - Mandatory live Camera / Gallery vehicle photo upload (`FileProvider` + compressed JPEG stored & served via `/api/vehicles/:id/image`)
   - Registration / Plate Number, RC & Active Insurance confirmation checkboxes
-  - Availability Date & Time window pickers + Daily & Hourly rates
+  - Availability Date & Time window pickers, booking mode selector (**Daily Only**, **Hourly Only**, or **Daily & Hourly**), exact host-set Daily/Hourly rates, and optional Refundable Security Deposit
   - City & Pickup Address with optional **GPS Auto-Fill** (`Geocoder`)
   - Pause / Mark Available & Delete listing controls
 - **Renter Experience:**
   - Live search, category chips (`All`, `Sedan`, `SUV`, `Luxury`, `Compact`, `Electric`), pull-to-refresh
-  - Driving License verification & Rental Terms confirmation before checkout
+  - Schedule & booking-mode enforcement matching the host's exact time window and allowed rental mode
+  - **Mandatory Renter ID Proof (`DL`, `Aadhaar`, or `PAN`)** with number validation + Camera/Gallery document photo upload prior to checkout
   - Pickup/Drop-off Date & Time selection, automatic 18% GST calculation, atomic double-booking lock, trip cancellation, and Edit Profile
 
 ---
@@ -28,7 +29,7 @@ Live Serverless API (Vercel + MongoDB Atlas):
 ## Repository Structure
 - `app/` — Native Android app (`com.velorent.app`, Java, Retrofit 2, OkHttp, Glide, Razorpay SDK)
 - `backend/` — Express + MongoDB REST API (`server.js`), Vercel serverless entry (`api/index.js`), and integration tests (`tests/api.test.js`)
-- `docs/` — Animated GitHub Pages download site (`index.html`, `privacy.html`, `velorent-v1.2.0.apk`)
+- `docs/` — Animated GitHub Pages download site (`index.html`, `privacy.html`, `velorent-v1.3.0.apk`)
 - `PRIVACY_POLICY.md` — App privacy policy
 - `keystore.properties.example` — Release signing template (keep `keystore.properties` and `*.jks` out of Git)
 

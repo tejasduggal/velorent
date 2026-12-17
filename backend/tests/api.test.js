@@ -119,8 +119,25 @@ function patchModels() {
 
   Booking.create = async (doc) => {
     const b = { _id: makeId(), ...doc, createdAt: new Date() };
+    b.save = async function () {
+      const idx = bookings.findIndex((x) => x._id === this._id);
+      if (idx >= 0) bookings[idx] = { ...this };
+      return this;
+    };
+    b.toObject = function () { return { ...this }; };
     bookings.push(b);
     return b;
+  };
+  Booking.findById = (id) => {
+    const found = bookings.find((b) => b._id === String(id)) || null;
+    if (!found) {
+      const p = Promise.resolve(null);
+      p.select = async () => null;
+      return p;
+    }
+    const p = Promise.resolve(found);
+    p.select = async () => found;
+    return p;
   };
   Booking.find = (filter = {}) => ({
     sort: async () => bookings.filter((b) => String(b.userId) === String(filter.userId))
@@ -241,6 +258,11 @@ test("Health + Auth + Vehicle + Atomic Booking + Cancel end-to-end flow", async 
   }, token);
   assert.equal(noPhotoVehicle.status, 400);
 
+  const now = Date.now();
+  const availFromMs = now + 10 * 60 * 1000;
+  const availToMs = now + 4 * 24 * 60 * 60 * 1000;
+  const validPhotoB64 = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/";
+
   const createdVehicle = await req("POST", "/api/vehicles", {
     name: "Hyundai Ioniq 5",
     model: "Ioniq 5 2024",
@@ -251,35 +273,114 @@ test("Health + Auth + Vehicle + Atomic Booking + Cancel end-to-end flow", async 
     city: "Bangalore",
     pickupAddress: "Indiranagar 100ft Road",
     registrationNumber: "KA01EV1234",
-    availableFrom: "15 Dec 2026, 09:00 AM",
-    availableTo: "25 Dec 2026, 09:00 PM",
+    availableFrom: "Today, 09:00 AM",
+    availableTo: "+4 Days, 09:00 PM",
+    availableFromMs: availFromMs,
+    availableToMs: availToMs,
+    allowedBookingType: "both",
     rcVerified: true,
     insuranceValid: true,
     pricePerDay: 4200,
     pricePerHour: 700,
-    imageBase64: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/"
+    securityDeposit: 500,
+    imageBase64: validPhotoB64
   }, token);
   assert.equal(createdVehicle.status, 201);
   const vehicleId = createdVehicle.json.vehicle._id;
   assert.ok(createdVehicle.json.vehicle.imageUrl.includes(`/api/vehicles/${vehicleId}/image`));
 
-  // 5b. Vehicle image endpoint serves binary image
+  // 5b. Host can list an hourly-only vehicle without daily rate
+  const hourlyOnlyVehicle = await req("POST", "/api/vehicles", {
+    name: "Tata Tiago EV",
+    model: "Tiago XZ+ 2024",
+    category: "Compact",
+    city: "Bangalore",
+    pickupAddress: "Koramangala",
+    registrationNumber: "KA05EV9988",
+    availableFrom: "Today, 09:00 AM",
+    availableTo: "Today, 08:00 PM",
+    availableFromMs: availFromMs,
+    availableToMs: availFromMs + 8 * 60 * 60 * 1000,
+    allowedBookingType: "hourly",
+    rcVerified: true,
+    insuranceValid: true,
+    pricePerDay: 0,
+    pricePerHour: 250,
+    imageBase64: validPhotoB64
+  }, token);
+  assert.equal(hourlyOnlyVehicle.status, 201);
+  const hourlyVehicleId = hourlyOnlyVehicle.json.vehicle._id;
+
+  // Daily booking on hourly-only vehicle must be rejected
+  const wrongModeOrder = await req("POST", "/api/payments/create-order", {
+    vehicleId: hourlyVehicleId,
+    durationType: "daily",
+    pickupTimestampMs: availFromMs + 60000,
+    dropoffTimestampMs: availFromMs + 2 * 60 * 60 * 1000,
+    totalAmount: 1000,
+    idProofType: "PAN",
+    idProofNumber: "ABCDE1234F",
+    hasIdProofPhoto: true
+  }, token);
+  assert.equal(wrongModeOrder.status, 400);
+
+  // 5c. Vehicle image endpoint serves binary image
   const imgRes = await fetch(`${baseUrl}/api/vehicles/${vehicleId}/image`);
   assert.equal(imgRes.status, 200);
   assert.equal(imgRes.headers.get("content-type"), "image/jpeg");
 
-  // 6. Public listing includes new vehicle
+  // 6. Public listing includes new vehicles
   const list1 = await req("GET", "/api/vehicles");
   assert.equal(list1.status, 200);
-  assert.equal(list1.json.vehicles.length, 1);
+  assert.equal(list1.json.vehicles.length, 2);
 
-  // 7. Payment order + Razorpay signature verification booking
+  // 7. ID Proof format, schedule window & rate verification + Razorpay checkout
   const crypto = require("node:crypto");
   process.env.RAZORPAY_KEY_SECRET = "test_rzp_secret";
+
+  const tripPickupMs = availFromMs + 30 * 60 * 1000;
+  const tripDropoffMs = tripPickupMs + 24 * 60 * 60 * 1000;
+  // Expected: 4200 + 18% GST (756) + 500 deposit = 5456
+  const expectedTotal = 5456;
+
+  // Invalid Aadhaar must fail
+  const badAadhaar = await req("POST", "/api/payments/create-order", {
+    vehicleId,
+    durationType: "daily",
+    durationUnits: 1,
+    pickupTimestampMs: tripPickupMs,
+    dropoffTimestampMs: tripDropoffMs,
+    totalAmount: expectedTotal,
+    idProofType: "Aadhaar",
+    idProofNumber: "12345",
+    hasIdProofPhoto: true
+  }, token);
+  assert.equal(badAadhaar.status, 400);
+
+  // Out-of-schedule timestamp must fail
+  const outOfWindow = await req("POST", "/api/payments/create-order", {
+    vehicleId,
+    durationType: "daily",
+    durationUnits: 1,
+    pickupTimestampMs: availToMs + 1000,
+    dropoffTimestampMs: availToMs + 24 * 60 * 60 * 1000,
+    totalAmount: expectedTotal,
+    idProofType: "Aadhaar",
+    idProofNumber: "123456789012",
+    hasIdProofPhoto: true
+  }, token);
+  assert.equal(outOfWindow.status, 400);
+
   const orderRes = await req("POST", "/api/payments/create-order", {
     vehicleId,
-    totalAmount: 4956,
-    driverLicense: "KA0120200012345"
+    durationType: "daily",
+    durationUnits: 1,
+    pickupTimestampMs: tripPickupMs,
+    dropoffTimestampMs: tripDropoffMs,
+    totalAmount: expectedTotal,
+    idProofType: "Aadhaar",
+    idProofNumber: "123456789012",
+    hasIdProofPhoto: true
   }, token);
   assert.equal(orderRes.status, 200);
 
@@ -287,11 +388,16 @@ test("Health + Auth + Vehicle + Atomic Booking + Cancel end-to-end flow", async 
     vehicleId,
     vehicleName: "Hyundai Ioniq 5",
     durationType: "daily",
-    pickupDate: "15 Dec 2026, 09:00 AM",
-    dropoffDate: "16 Dec 2026, 09:00 AM",
-    totalAmount: 4956,
+    durationUnits: 1,
+    pickupDate: "Today, 09:30 AM",
+    dropoffDate: "Tomorrow, 09:30 AM",
+    pickupTimestampMs: tripPickupMs,
+    dropoffTimestampMs: tripDropoffMs,
+    totalAmount: expectedTotal,
     paymentMethod: "Razorpay",
-    driverLicense: "KA0120200012345",
+    idProofType: "Aadhaar",
+    idProofNumber: "123456789012",
+    idProofImageBase64: validPhotoB64,
     razorpayOrderId: "order_test_1",
     razorpayPaymentId: "pay_test_1",
     razorpaySignature: "invalid_sig"
@@ -306,28 +412,47 @@ test("Health + Auth + Vehicle + Atomic Booking + Cancel end-to-end flow", async 
     vehicleId,
     vehicleName: "Hyundai Ioniq 5",
     durationType: "daily",
-    pickupDate: "15 Dec 2026, 09:00 AM",
-    dropoffDate: "16 Dec 2026, 09:00 AM",
-    totalAmount: 4956,
+    durationUnits: 1,
+    pickupDate: "Today, 09:30 AM",
+    dropoffDate: "Tomorrow, 09:30 AM",
+    pickupTimestampMs: tripPickupMs,
+    dropoffTimestampMs: tripDropoffMs,
+    totalAmount: expectedTotal,
     paymentMethod: "Razorpay",
-    driverLicense: "KA0120200012345",
+    idProofType: "Aadhaar",
+    idProofNumber: "123456789012",
+    idProofImageBase64: validPhotoB64,
     razorpayOrderId: "order_test_1",
     razorpayPaymentId: "pay_test_1",
     razorpaySignature: validSig
   }, token);
   assert.equal(book1.status, 201);
   assert.equal(book1.json.booking.paymentId, "pay_test_1");
+  assert.equal(book1.json.booking.idProofType, "Aadhaar");
+  assert.equal(book1.json.booking.idProofMasked, "XXXX XXXX 9012");
   const bookingId = book1.json.booking._id;
+
+  // Protected ID proof endpoint returns 200 to authorized owner
+  const idImgRes = await fetch(`${baseUrl}/api/bookings/${bookingId}/id-proof`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  assert.equal(idImgRes.status, 200);
 
   // 8. Double-booking blocked with 409
   const book2 = await req("POST", "/api/bookings", {
     vehicleId,
     vehicleName: "Hyundai Ioniq 5",
     durationType: "daily",
-    pickupDate: "12 Dec 2026",
-    dropoffDate: "13 Dec 2026",
-    totalAmount: 4956,
-    paymentMethod: "UPI"
+    durationUnits: 1,
+    pickupDate: "Today, 09:30 AM",
+    dropoffDate: "Tomorrow, 09:30 AM",
+    pickupTimestampMs: tripPickupMs,
+    dropoffTimestampMs: tripDropoffMs,
+    totalAmount: expectedTotal,
+    paymentMethod: "UPI",
+    idProofType: "PAN",
+    idProofNumber: "ABCDE1234F",
+    idProofImageBase64: validPhotoB64
   }, token);
   assert.equal(book2.status, 409);
 
@@ -337,8 +462,9 @@ test("Health + Auth + Vehicle + Atomic Booking + Cancel end-to-end flow", async 
   assert.equal(cancelled.json.booking.status, "cancelled");
 
   const list2 = await req("GET", "/api/vehicles");
-  assert.equal(list2.json.vehicles.length, 1);
-  assert.equal(list2.json.vehicles[0].isAvailable, true);
+  assert.equal(list2.json.vehicles.length, 2);
+  const releasedVehicle = list2.json.vehicles.find((v) => v._id === vehicleId);
+  assert.equal(releasedVehicle.isAvailable, true);
 
   // 10. Forgot password reset + login with new password
   const reset = await req("POST", "/api/auth/forgot-password", {

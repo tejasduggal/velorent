@@ -171,6 +171,7 @@ public class HomeActivity extends AppCompatActivity {
         v.city = city;
         v.pricePerDay = day;
         v.pricePerHour = hour;
+        v.allowedBookingType = "both";
         v.isAvailable = true;
         v.isOfflineDemo = true;
         v.description = "Preview vehicle in " + city + ". Connect to the server to book live fleet vehicles.";
@@ -206,7 +207,8 @@ public class HomeActivity extends AppCompatActivity {
             boolean qMatch = q.isEmpty() ||
                     (v.name != null && v.name.toLowerCase(Locale.ROOT).contains(q)) ||
                     (v.city != null && v.city.toLowerCase(Locale.ROOT).contains(q)) ||
-                    (v.model != null && v.model.toLowerCase(Locale.ROOT).contains(q));
+                    (v.model != null && v.model.toLowerCase(Locale.ROOT).contains(q)) ||
+                    v.getBookingTypeLabel().toLowerCase(Locale.ROOT).contains(q);
             if (catMatch && qMatch) filtered.add(v);
         }
         adapter.setData(filtered);
@@ -249,7 +251,22 @@ public class HomeActivity extends AppCompatActivity {
             h.tvFuel.setText(v.fuelType != null ? v.fuelType : "Petrol");
             h.tvSeats.setText(v.seats + " Seats");
             h.tvTransmission.setText("Automatic".equalsIgnoreCase(v.transmission) ? "Auto" : "Manual");
-            h.tvPrice.setText(UiUtils.formatInr(v.pricePerDay));
+
+            String mode = v.getNormalizedBookingType();
+            if ("hourly".equals(mode)) {
+                h.tvPrice.setText(UiUtils.formatInr(v.pricePerHour));
+                h.tvPriceUnit.setText("/ hour");
+            } else if ("daily".equals(mode)) {
+                h.tvPrice.setText(UiUtils.formatInr(v.pricePerDay));
+                h.tvPriceUnit.setText("/ day");
+            } else {
+                h.tvPrice.setText(UiUtils.formatInr(v.pricePerDay));
+                h.tvPriceUnit.setText("/ day • " + UiUtils.formatInr(v.pricePerHour) + "/hr");
+            }
+            String schedHint = (v.availableFromMs > 0 && v.availableFrom != null && !v.availableFrom.isEmpty())
+                    ? " • " + v.availableFrom
+                    : "";
+            h.tvBookingMode.setText(v.getBookingTypeLabel() + schedHint);
 
             h.tvAvailability.setText(v.isAvailable ? R.string.available : R.string.booked);
             h.tvAvailability.setBackgroundResource(v.isAvailable
@@ -286,11 +303,15 @@ public class HomeActivity extends AppCompatActivity {
                 intent.putExtra("registrationNumber", v.registrationNumber);
                 intent.putExtra("availableFrom", v.availableFrom);
                 intent.putExtra("availableTo", v.availableTo);
+                intent.putExtra("availableFromMs", v.availableFromMs);
+                intent.putExtra("availableToMs", v.availableToMs);
+                intent.putExtra("allowedBookingType", v.getNormalizedBookingType());
                 intent.putExtra("rcVerified", v.rcVerified);
                 intent.putExtra("insuranceValid", v.insuranceValid);
                 intent.putExtra("description", v.description);
                 intent.putExtra("pricePerDay", v.pricePerDay);
                 intent.putExtra("pricePerHour", v.pricePerHour);
+                intent.putExtra("securityDeposit", v.securityDeposit);
                 intent.putExtra("imageUrl", v.imageUrl);
                 intent.putExtra("isAvailable", v.isAvailable);
                 intent.putExtra("isOfflineDemo", v.isOfflineDemo);
@@ -308,7 +329,7 @@ public class HomeActivity extends AppCompatActivity {
 
         static class VH extends RecyclerView.ViewHolder {
             ImageView ivVehicle;
-            TextView tvName, tvCategory, tvCity, tvFuel, tvSeats, tvTransmission, tvPrice, tvAvailability;
+            TextView tvName, tvCategory, tvCity, tvFuel, tvSeats, tvTransmission, tvPrice, tvPriceUnit, tvBookingMode, tvAvailability;
             Button btnBookNow;
 
             VH(View v) {
@@ -321,6 +342,8 @@ public class HomeActivity extends AppCompatActivity {
                 tvSeats = v.findViewById(R.id.tvSeats);
                 tvTransmission = v.findViewById(R.id.tvTransmission);
                 tvPrice = v.findViewById(R.id.tvPrice);
+                tvPriceUnit = v.findViewById(R.id.tvPriceUnit);
+                tvBookingMode = v.findViewById(R.id.tvCardBookingMode);
                 tvAvailability = v.findViewById(R.id.tvAvailability);
                 btnBookNow = v.findViewById(R.id.btnBookNow);
             }

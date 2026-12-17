@@ -711,14 +711,67 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Rates -->
+                <!-- Booking Type Allowed in This Schedule -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="Booking Type Allowed in This Schedule*"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginBottom="14dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="horizontal"
+                    android:padding="4dp">
+
+                    <Button
+                        android:id="@+id/btnHostModeBoth"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_button_neon"
+                        android:text="Daily &amp; Hourly"
+                        android:textColor="@color/white"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@null" />
+
+                    <Button
+                        android:id="@+id/btnHostModeDaily"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@android:color/transparent"
+                        android:text="Daily Only"
+                        android:textColor="@color/text_hint"
+                        android:textSize="12sp"
+                        app:backgroundTint="@null" />
+
+                    <Button
+                        android:id="@+id/btnHostModeHourly"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@android:color/transparent"
+                        android:text="Hourly Only"
+                        android:textColor="@color/text_hint"
+                        android:textSize="12sp"
+                        app:backgroundTint="@null" />
+                </LinearLayout>
+
+                <!-- Rates set by Host -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="14dp"
+                    android:layout_marginBottom="12dp"
                     android:orientation="horizontal">
 
                     <LinearLayout
+                        android:id="@+id/layoutPriceDayContainer"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
@@ -729,7 +782,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginBottom="6dp"
-                            android:text="@string/price_per_day"
+                            android:text="Price per Day (₹)*"
                             android:textColor="@color/text_secondary"
                             android:textSize="13sp" />
 
@@ -738,7 +791,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="52dp"
                             android:background="@drawable/bg_input"
-                            android:hint="1200"
+                            android:hint="e.g. 1200"
                             android:inputType="number"
                             android:paddingStart="16dp"
                             android:paddingEnd="16dp"
@@ -748,6 +801,7 @@
                     </LinearLayout>
 
                     <LinearLayout
+                        android:id="@+id/layoutPriceHourContainer"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
@@ -757,7 +811,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginBottom="6dp"
-                            android:text="@string/price_per_hour"
+                            android:text="Price per Hour (₹)*"
                             android:textColor="@color/text_secondary"
                             android:textSize="13sp" />
 
@@ -766,7 +820,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="52dp"
                             android:background="@drawable/bg_input"
-                            android:hint="200"
+                            android:hint="e.g. 250"
                             android:inputType="number"
                             android:paddingStart="16dp"
                             android:paddingEnd="16dp"
@@ -775,6 +829,28 @@
                             android:textSize="15sp" />
                     </LinearLayout>
                 </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:text="Refundable Security Deposit (₹, optional)"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/etSecurityDeposit"
+                    android:layout_width="match_parent"
+                    android:layout_height="50dp"
+                    android:layout_marginBottom="14dp"
+                    android:background="@drawable/bg_input"
+                    android:hint="0 (leave blank or 0 for zero deposit)"
+                    android:inputType="number"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_hint"
+                    android:textSize="14sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -903,7 +979,7 @@
                 android:layout_marginTop="24dp"
                 android:gravity="center"
                 android:padding="12dp"
-                android:text="Velorent v1.2.0 • Privacy Policy &amp; Terms"
+                android:text="Velorent v1.3.0 • Privacy Policy &amp; Terms"
                 android:textColor="@color/text_hint"
                 android:textSize="12sp" />
         </LinearLayout>

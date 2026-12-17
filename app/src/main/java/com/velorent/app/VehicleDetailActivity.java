@@ -22,15 +22,16 @@ public class VehicleDetailActivity extends AppCompatActivity {
     private boolean isOfflineDemo = false;
     private boolean rcVerified = false;
     private boolean insuranceValid = false;
-    private double pricePerDay, pricePerHour;
+    private double pricePerDay, pricePerHour, securityDeposit;
+    private long availableFromMs, availableToMs;
     private String vehicleId, name, model, category, fuelType, transmission, mileage, city, description, imageUrl;
-    private String pickupAddress, registrationNumber, availableFrom, availableTo;
+    private String pickupAddress, registrationNumber, availableFrom, availableTo, allowedBookingType;
     private int seats, year;
 
     private ImageView ivImage;
     private TextView tvName, tvCategory, tvLocation, tvAvailability;
     private TextView tvFuel, tvSeats, tvTrans, tvMileage, tvYear, tvCity, tvDescription;
-    private TextView tvPickupAddress, tvAvailabilityWindow, tvRegNumber, tvVerifiedBadge;
+    private TextView tvPickupAddress, tvAvailabilityWindow, tvBookingMode, tvDeposit, tvRegNumber, tvVerifiedBadge, tvBookingNotice;
     private TextView tvPrice, tvPricePer;
     private Button btnDaily, btnHourly, btnBookNow;
 
@@ -54,11 +55,16 @@ public class VehicleDetailActivity extends AppCompatActivity {
         registrationNumber = in.getStringExtra("registrationNumber");
         availableFrom = in.getStringExtra("availableFrom");
         availableTo = in.getStringExtra("availableTo");
+        availableFromMs = in.getLongExtra("availableFromMs", 0L);
+        availableToMs = in.getLongExtra("availableToMs", 0L);
+        allowedBookingType = in.getStringExtra("allowedBookingType");
+        if (allowedBookingType == null || allowedBookingType.isEmpty()) allowedBookingType = "both";
         rcVerified = in.getBooleanExtra("rcVerified", false);
         insuranceValid = in.getBooleanExtra("insuranceValid", false);
         description = in.getStringExtra("description");
         pricePerDay = in.getDoubleExtra("pricePerDay", 0);
         pricePerHour = in.getDoubleExtra("pricePerHour", 0);
+        securityDeposit = in.getDoubleExtra("securityDeposit", 0);
         imageUrl = in.getStringExtra("imageUrl");
         isAvailable = in.getBooleanExtra("isAvailable", true);
         isOfflineDemo = in.getBooleanExtra("isOfflineDemo", false);
@@ -77,8 +83,11 @@ public class VehicleDetailActivity extends AppCompatActivity {
         tvDescription = findViewById(R.id.tvDetailDescription);
         tvPickupAddress = findViewById(R.id.tvDetailPickupAddress);
         tvAvailabilityWindow = findViewById(R.id.tvDetailAvailabilityWindow);
+        tvBookingMode = findViewById(R.id.tvDetailBookingMode);
+        tvDeposit = findViewById(R.id.tvDetailDeposit);
         tvRegNumber = findViewById(R.id.tvDetailRegNumber);
         tvVerifiedBadge = findViewById(R.id.tvDetailVerifiedBadge);
+        tvBookingNotice = findViewById(R.id.tvDetailBookingNotice);
         tvPrice = findViewById(R.id.tvDetailPrice);
         tvPricePer = findViewById(R.id.tvDetailPricePer);
         btnDaily = findViewById(R.id.btnDailyDetail);
@@ -91,12 +100,20 @@ public class VehicleDetailActivity extends AppCompatActivity {
         bindDetails();
 
         btnDaily.setOnClickListener(v -> {
+            if (!PriceCalculator.isBookingTypeAllowed(allowedBookingType, true)) {
+                Toast.makeText(this, "Host allows Hourly bookings only for this schedule", Toast.LENGTH_SHORT).show();
+                return;
+            }
             isDailyMode = true;
             UiUtils.styleSegmentButtons(this, btnDaily, btnHourly);
             updatePriceDisplay();
         });
 
         btnHourly.setOnClickListener(v -> {
+            if (!PriceCalculator.isBookingTypeAllowed(allowedBookingType, false)) {
+                Toast.makeText(this, "Host allows Daily bookings only for this schedule", Toast.LENGTH_SHORT).show();
+                return;
+            }
             isDailyMode = false;
             UiUtils.styleSegmentButtons(this, btnHourly, btnDaily);
             updatePriceDisplay();
@@ -123,8 +140,14 @@ public class VehicleDetailActivity extends AppCompatActivity {
             intent.putExtra("category", category);
             intent.putExtra("city", city);
             intent.putExtra("pickupAddress", pickupAddress);
+            intent.putExtra("availableFrom", availableFrom);
+            intent.putExtra("availableTo", availableTo);
+            intent.putExtra("availableFromMs", availableFromMs);
+            intent.putExtra("availableToMs", availableToMs);
+            intent.putExtra("allowedBookingType", allowedBookingType);
             intent.putExtra("pricePerDay", pricePerDay);
-            intent.putExtra("pricePerHour", pricePerHour > 0 ? pricePerHour : Math.round(pricePerDay / 6.0));
+            intent.putExtra("pricePerHour", pricePerHour);
+            intent.putExtra("securityDeposit", securityDeposit);
             intent.putExtra("durationType", isDailyMode ? "daily" : "hourly");
             startActivity(intent);
         });
@@ -153,11 +176,15 @@ public class VehicleDetailActivity extends AppCompatActivity {
                     registrationNumber = v.registrationNumber;
                     availableFrom = v.availableFrom;
                     availableTo = v.availableTo;
+                    availableFromMs = v.availableFromMs;
+                    availableToMs = v.availableToMs;
+                    allowedBookingType = v.getNormalizedBookingType();
                     rcVerified = v.rcVerified;
                     insuranceValid = v.insuranceValid;
                     description = v.description;
                     pricePerDay = v.pricePerDay;
                     pricePerHour = v.pricePerHour;
+                    securityDeposit = v.securityDeposit;
                     imageUrl = v.imageUrl;
                     isAvailable = v.isAvailable;
                     bindDetails();
@@ -203,6 +230,38 @@ public class VehicleDetailActivity extends AppCompatActivity {
                 ? availableFrom + "  →  " + availableTo
                 : "Flexible Pick-up Schedule";
         tvAvailabilityWindow.setText("Schedule: " + windowText);
+        tvBookingMode.setText("Booking Mode: " + UiUtils.formatBookingTypeLabel(allowedBookingType));
+
+        if (securityDeposit > 0) {
+            tvDeposit.setVisibility(View.VISIBLE);
+            tvDeposit.setText("Refundable Deposit (set by host): " + UiUtils.formatInr(securityDeposit));
+        } else {
+            tvDeposit.setVisibility(View.GONE);
+        }
+
+        boolean allowDaily = PriceCalculator.isBookingTypeAllowed(allowedBookingType, true);
+        boolean allowHourly = PriceCalculator.isBookingTypeAllowed(allowedBookingType, false);
+        btnDaily.setEnabled(allowDaily);
+        btnDaily.setAlpha(allowDaily ? 1.0f : 0.35f);
+        btnHourly.setEnabled(allowHourly);
+        btnHourly.setAlpha(allowHourly ? 1.0f : 0.35f);
+
+        if (!allowDaily) {
+            isDailyMode = false;
+            UiUtils.styleSegmentButtons(this, btnHourly, btnDaily);
+            tvBookingNotice.setText("Host set this vehicle for Hourly bookings only in this schedule.");
+        } else if (!allowHourly) {
+            isDailyMode = true;
+            UiUtils.styleSegmentButtons(this, btnDaily, btnHourly);
+            tvBookingNotice.setText("Host set this vehicle for Daily bookings only in this schedule.");
+        } else {
+            UiUtils.styleSegmentButtons(this, isDailyMode ? btnDaily : btnHourly, isDailyMode ? btnHourly : btnDaily);
+            tvBookingNotice.setText("Host rates: " + UiUtils.formatInr(pricePerDay) + "/day or "
+                    + UiUtils.formatInr(pricePerHour) + "/hr");
+        }
+
+        boolean scheduleExpired = availableToMs > 0L && availableToMs <= System.currentTimeMillis();
+        boolean bookable = isAvailable && !scheduleExpired;
 
         tvRegNumber.setText(registrationNumber != null && !registrationNumber.isEmpty()
                 ? "Plate / RC: " + registrationNumber
@@ -213,9 +272,10 @@ public class VehicleDetailActivity extends AppCompatActivity {
         tvVerifiedBadge.setBackgroundResource(verified ? R.drawable.bg_badge_available : R.drawable.bg_chip_active);
         tvVerifiedBadge.setTextColor(ContextCompat.getColor(this, verified ? R.color.success : R.color.neon_blue));
 
-        btnBookNow.setEnabled(isAvailable);
-        btnBookNow.setAlpha(isAvailable ? 1.0f : 0.5f);
-        btnBookNow.setText(isAvailable ? getString(R.string.book_now) : "Currently Booked");
+        btnBookNow.setEnabled(bookable);
+        btnBookNow.setAlpha(bookable ? 1.0f : 0.5f);
+        btnBookNow.setText(scheduleExpired ? "Schedule Ended"
+                : (isAvailable ? getString(R.string.book_now) : "Currently Booked"));
 
         updatePriceDisplay();
 
@@ -232,9 +292,7 @@ public class VehicleDetailActivity extends AppCompatActivity {
     }
 
     private void updatePriceDisplay() {
-        double activeRate = isDailyMode
-                ? pricePerDay
-                : (pricePerHour > 0 ? pricePerHour : Math.round(pricePerDay / 6.0));
+        double activeRate = isDailyMode ? pricePerDay : pricePerHour;
         tvPrice.setText(UiUtils.formatInr(activeRate));
         tvPricePer.setText(isDailyMode ? "per day" : "per hour");
     }

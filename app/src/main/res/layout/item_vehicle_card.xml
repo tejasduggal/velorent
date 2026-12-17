@@ -96,7 +96,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
+            android:layout_marginBottom="6dp"
             android:orientation="horizontal">
 
             <TextView
@@ -134,6 +134,17 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/tvCardBookingMode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Daily &amp; Hourly"
+            android:textColor="@color/neon_cyan"
+            android:textSize="10sp" />
+
         <!-- Price + Book Button -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -157,8 +168,11 @@
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/tvPriceUnit"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="@string/per_day"
                     android:textColor="@color/text_hint"
                     android:textSize="10sp" />

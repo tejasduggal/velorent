@@ -18,13 +18,28 @@ public final class UiUtils {
 
     /** Styles a two-option pill toggle without MaterialButton backgroundTint overrides. */
     public static void styleSegmentButtons(Context ctx, Button activeBtn, Button inactiveBtn) {
-        activeBtn.setBackgroundTintList(null);
-        activeBtn.setBackgroundResource(R.drawable.bg_button_neon);
-        activeBtn.setTextColor(ContextCompat.getColor(ctx, R.color.white));
+        styleSegmentGroup(ctx, activeBtn, activeBtn, inactiveBtn);
+    }
 
-        inactiveBtn.setBackgroundTintList(null);
-        inactiveBtn.setBackgroundColor(ContextCompat.getColor(ctx, R.color.transparent));
-        inactiveBtn.setTextColor(ContextCompat.getColor(ctx, R.color.text_hint));
+    /** Styles any multi-button segmented control uniformly. */
+    public static void styleSegmentGroup(Context ctx, Button activeBtn, Button... buttons) {
+        for (Button btn : buttons) {
+            if (btn == null) continue;
+            btn.setBackgroundTintList(null);
+            if (btn == activeBtn) {
+                btn.setBackgroundResource(R.drawable.bg_button_neon);
+                btn.setTextColor(ContextCompat.getColor(ctx, R.color.white));
+            } else {
+                btn.setBackgroundColor(ContextCompat.getColor(ctx, R.color.transparent));
+                btn.setTextColor(ContextCompat.getColor(ctx, R.color.text_hint));
+            }
+        }
+    }
+
+    public static String formatBookingTypeLabel(String allowedBookingType) {
+        if ("daily".equalsIgnoreCase(allowedBookingType)) return "Daily Only";
+        if ("hourly".equalsIgnoreCase(allowedBookingType)) return "Hourly Only";
+        return "Daily & Hourly";
     }
 
     /** Formats a rupee amount cleanly with Indian grouping (e.g. ₹1,200). */

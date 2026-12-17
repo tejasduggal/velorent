@@ -73,11 +73,15 @@ const vehicleSchema = new mongoose.Schema({
   registrationNumber: { type: String, default: "", trim: true, uppercase: true },
   availableFrom: { type: String, default: "", trim: true },
   availableTo: { type: String, default: "", trim: true },
+  availableFromMs: { type: Number, default: 0 },
+  availableToMs: { type: Number, default: 0 },
+  allowedBookingType: { type: String, enum: ["both", "daily", "hourly"], default: "both" },
   rcVerified: { type: Boolean, default: false },
   insuranceValid: { type: Boolean, default: false },
   description: { type: String, default: "", trim: true },
-  pricePerDay: { type: Number, required: true, min: 1 },
+  pricePerDay: { type: Number, default: 0, min: 0 },
   pricePerHour: { type: Number, default: 0, min: 0 },
+  securityDeposit: { type: Number, default: 0, min: 0 },
   imageUrl: { type: String, default: "", trim: true },
   imageData: { type: Buffer, select: false },
   imageContentType: { type: String, default: "image/jpeg" },
@@ -94,10 +98,20 @@ const bookingSchema = new mongoose.Schema({
   vehicleCity: { type: String, trim: true },
   pickupAddress: { type: String, trim: true },
   driverLicense: { type: String, default: "", trim: true, uppercase: true },
+  idProofType: { type: String, enum: ["DL", "Aadhaar", "PAN"], default: "DL" },
+  idProofNumber: { type: String, default: "", trim: true },
+  idProofMasked: { type: String, default: "", trim: true },
+  idProofImageData: { type: Buffer, select: false },
+  idProofContentType: { type: String, default: "image/jpeg" },
+  idProofImageUrl: { type: String, default: "", trim: true },
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   durationType: { type: String, enum: ["daily", "hourly"], required: true },
   pickupDate: { type: String, required: true, trim: true },
   dropoffDate: { type: String, required: true, trim: true },
+  pickupTimestampMs: { type: Number, default: 0 },
+  dropoffTimestampMs: { type: Number, default: 0 },
+  rentalHours: { type: Number, default: 0 },
+  securityDeposit: { type: Number, default: 0 },
   totalAmount: { type: Number, required: true, min: 1 },
   paymentMethod: { type: String, default: "UPI", trim: true },
   paymentStatus: { type: String, enum: ["paid", "pending", "demo"], default: "paid" },
@@ -162,6 +176,147 @@ function isValidObjectId(id) {
   return mongoose.Types.ObjectId.isValid(id);
 }
 
+const ALLOWED_BOOKING_TYPES = ["both", "daily", "hourly"];
+
+function normalizeBookingType(val) {
+  if (val === undefined || val === null || String(val).trim() === "") return "both";
+  const clean = String(val).trim().toLowerCase();
+  return ALLOWED_BOOKING_TYPES.includes(clean) ? clean : null;
+}
+
+function parseBase64Image(rawBase64, maxBytes = 2.5 * 1024 * 1024, label = "Image") {
+  if (!rawBase64 || !String(rawBase64).trim()) {
+    return { buffer: null, contentType: "image/jpeg", error: null };
+  }
+  let cleanB64 = String(rawBase64).trim();
+  let contentType = "image/jpeg";
+  const match = cleanB64.match(/^data:(image\/[a-zA-Z+.-]+);base64,(.+)$/);
+  if (match) {
+    contentType = match[1];
+    cleanB64 = match[2];
+  }
+  const buffer = Buffer.from(cleanB64, "base64");
+  if (!buffer.length || buffer.length > maxBytes) {
+    return { buffer: null, contentType, error: `${label} must be non-empty and under 2.5 MB` };
+  }
+  return { buffer, contentType, error: null };
+}
+
+function normalizeIdProofType(rawType) {
+  if (!rawType) return null;
+  const s = String(rawType).trim().toLowerCase();
+  if (s === "dl" || s.includes("driving") || s.includes("license")) return "DL";
+  if (s === "aadhaar" || s === "aadhar" || s.includes("aadhaar") || s.includes("aadhar")) return "Aadhaar";
+  if (s === "pan" || s.includes("pan card")) return "PAN";
+  return null;
+}
+
+function validateAndFormatIdProof(rawType, rawNumber, legacyDriverLicense) {
+  const type = normalizeIdProofType(rawType) || (legacyDriverLicense ? "DL" : null);
+  const sourceNum = rawNumber !== undefined && rawNumber !== null && String(rawNumber).trim() !== ""
+    ? String(rawNumber)
+    : (legacyDriverLicense ? String(legacyDriverLicense) : "");
+
+  if (!type) {
+    return { valid: false, message: "Select a valid ID proof type (Driving License, Aadhaar, or PAN)" };
+  }
+
+  const clean = sourceNum.replace(/[\s-]+/g, "").toUpperCase();
+  if (type === "Aadhaar") {
+    if (!/^\d{12}$/.test(clean)) {
+      return { valid: false, message: "Enter a valid 12-digit Aadhaar number" };
+    }
+    return { valid: true, type, cleanNumber: clean, masked: "XXXX XXXX " + clean.slice(-4) };
+  }
+  if (type === "PAN") {
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(clean)) {
+      return { valid: false, message: "Enter a valid 10-character PAN number (e.g. ABCDE1234F)" };
+    }
+    return { valid: true, type, cleanNumber: clean, masked: "XXXXXX" + clean.slice(-4) };
+  }
+
+  // Driving License (DL)
+  if (!/^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{8,20}$/.test(clean)) {
+    return { valid: false, message: "Enter a valid Driving License number (8-20 letters & digits)" };
+  }
+  const masked = clean.slice(0, 4) + "••••" + clean.slice(-4);
+  return { valid: true, type, cleanNumber: clean, masked };
+}
+
+function validateBookingAgainstVehicle(vehicle, body) {
+  const { durationType, pickupTimestampMs, dropoffTimestampMs, durationUnits, totalAmount } = body || {};
+  if (durationType !== "daily" && durationType !== "hourly") {
+    return { ok: false, status: 400, message: "Booking durationType must be daily or hourly" };
+  }
+
+  const allowed = normalizeBookingType(vehicle.allowedBookingType) || "both";
+  if (allowed === "daily" && durationType !== "daily") {
+    return { ok: false, status: 400, message: "Host allows Daily bookings only for this schedule." };
+  }
+  if (allowed === "hourly" && durationType !== "hourly") {
+    return { ok: false, status: 400, message: "Host allows Hourly bookings only for this schedule." };
+  }
+
+  const rate = durationType === "daily" ? Number(vehicle.pricePerDay || 0) : Number(vehicle.pricePerHour || 0);
+  if (!Number.isFinite(rate) || rate <= 0) {
+    return { ok: false, status: 400, message: "Host has not set a rate for this booking mode." };
+  }
+
+  const pMs = Number(pickupTimestampMs || 0);
+  const dMs = Number(dropoffTimestampMs || 0);
+  const hasBoundedSchedule = Number(vehicle.availableFromMs || 0) > 0 && Number(vehicle.availableToMs || 0) > 0;
+
+  if (hasBoundedSchedule && (!Number.isFinite(pMs) || !Number.isFinite(dMs) || pMs <= 0 || dMs <= 0)) {
+    return { ok: false, status: 400, message: "Select pick-up and drop-off date & time within the host schedule." };
+  }
+
+  if (pMs > 0 || dMs > 0) {
+    if (!Number.isFinite(pMs) || !Number.isFinite(dMs) || dMs <= pMs) {
+      return { ok: false, status: 400, message: "Drop-off time must be after pick-up time." };
+    }
+    if (pMs < Date.now() - 10 * 60 * 1000) {
+      return { ok: false, status: 400, message: "Pick-up time cannot be in the past." };
+    }
+    if (hasBoundedSchedule) {
+      if (pMs < vehicle.availableFromMs || dMs > vehicle.availableToMs) {
+        return {
+          ok: false,
+          status: 400,
+          message: `Selected time must be within host window (${vehicle.availableFrom} to ${vehicle.availableTo}).`
+        };
+      }
+    }
+  }
+
+  let units = Number(durationUnits || 0);
+  if (pMs > 0 && dMs > pMs) {
+    const computedUnits = durationType === "daily"
+      ? Math.max(1, Math.floor((dMs - pMs) / (24 * 60 * 60 * 1000)))
+      : Math.max(1, Math.round((dMs - pMs) / (60 * 60 * 1000)));
+    if (units >= 1 && units !== computedUnits) {
+      return { ok: false, status: 400, message: "Selected duration does not match pick-up/drop-off timestamps." };
+    }
+    units = computedUnits;
+  } else if (!(units >= 1)) {
+    units = 1;
+  }
+
+  const expectedBase = Math.round(units * rate);
+  const expectedTax = Math.round(expectedBase * 0.18);
+  const expectedDeposit = Math.max(0, Number(vehicle.securityDeposit || 0));
+  const expectedTotal = expectedBase + expectedTax + expectedDeposit;
+
+  if (!Number.isFinite(Number(totalAmount)) || Math.abs(Number(totalAmount) - expectedTotal) > 2) {
+    return {
+      ok: false,
+      status: 400,
+      message: `Amount mismatch: expected ₹${expectedTotal} based on host's set rates.`
+    };
+  }
+
+  return { ok: true, units, expectedTotal, expectedDeposit };
+}
+
 function signToken(user) {
   return jwt.sign({ id: user._id.toString(), email: user.email }, JWT_SECRET, {
     expiresIn: "30d"
@@ -198,7 +353,7 @@ function authMiddleware(req, res, next) {
 
 // ── Health Routes ─────────────────────────────────────────────────────────────
 app.get("/", (req, res) => {
-  res.json({ ok: true, service: "velorent-api", version: "1.1.0" });
+  res.json({ ok: true, service: "velorent-api", version: "1.3.0" });
 });
 
 app.get("/health", async (req, res) => {
@@ -512,14 +667,25 @@ app.post("/api/vehicles", authMiddleware, async (req, res) => {
     const {
       name, model, category, fuelType, seats, transmission,
       mileage, year, city, pickupAddress, registrationNumber,
-      availableFrom, availableTo, rcVerified, insuranceValid,
-      description, pricePerDay, pricePerHour, imageUrl, imageBase64
+      availableFrom, availableTo, availableFromMs, availableToMs,
+      allowedBookingType, rcVerified, insuranceValid,
+      description, pricePerDay, pricePerHour, securityDeposit,
+      imageUrl, imageBase64
     } = req.body || {};
 
-    if (!name || !model || !category || !city || !pickupAddress || !registrationNumber || !availableFrom || !availableTo || !pricePerDay) {
+    const bookingModeExplicit = allowedBookingType !== undefined && String(allowedBookingType).trim() !== "";
+    const normalizedMode = normalizeBookingType(allowedBookingType);
+    if (!normalizedMode) {
       return res.status(400).json({
         success: false,
-        message: "Required fields missing (name, model, category, city, pickup address, registration number, availability window, daily price)"
+        message: "Booking type must be both, daily, or hourly"
+      });
+    }
+
+    if (!name || !model || !category || !city || !pickupAddress || !registrationNumber || !availableFrom || !availableTo) {
+      return res.status(400).json({
+        success: false,
+        message: "Required fields missing (name, model, category, city, pickup address, registration number, availability window)"
       });
     }
     if (!rcVerified || !insuranceValid) {
@@ -529,29 +695,44 @@ app.post("/api/vehicles", authMiddleware, async (req, res) => {
       });
     }
 
-    const parsedDay = Number(pricePerDay);
-    const parsedHour = Number(pricePerHour || 0);
-    if (!Number.isFinite(parsedDay) || parsedDay <= 0) {
-      return res.status(400).json({ success: false, message: "Price per day must be greater than 0" });
+    const fromMs = Number(availableFromMs || 0);
+    const toMs = Number(availableToMs || 0);
+    if ((fromMs > 0 || toMs > 0) && (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs - fromMs < 60 * 60 * 1000)) {
+      return res.status(400).json({
+        success: false,
+        message: "Availability end date/time must be at least 1 hour after start date/time"
+      });
     }
 
-    let imageBuffer = null;
-    let imageContentType = "image/jpeg";
-    if (imageBase64 && String(imageBase64).trim()) {
-      let cleanB64 = String(imageBase64).trim();
-      const match = cleanB64.match(/^data:(image\/[a-zA-Z+.-]+);base64,(.+)$/);
-      if (match) {
-        imageContentType = match[1];
-        cleanB64 = match[2];
+    const parsedDay = Number(pricePerDay || 0);
+    let parsedHour = Number(pricePerHour || 0);
+    const parsedDeposit = Number(securityDeposit || 0);
+    if (!Number.isFinite(parsedDeposit) || parsedDeposit < 0) {
+      return res.status(400).json({ success: false, message: "Security deposit cannot be negative" });
+    }
+
+    if ((normalizedMode === "daily" || normalizedMode === "both") && (!Number.isFinite(parsedDay) || parsedDay <= 0)) {
+      return res.status(400).json({ success: false, message: "Daily rate set by host must be greater than 0" });
+    }
+    if (normalizedMode === "hourly" && (!Number.isFinite(parsedHour) || parsedHour <= 0)) {
+      return res.status(400).json({ success: false, message: "Hourly rate set by host must be greater than 0" });
+    }
+    if (normalizedMode === "both") {
+      if (!Number.isFinite(parsedHour) || parsedHour <= 0) {
+        if (bookingModeExplicit) {
+          return res.status(400).json({ success: false, message: "Enter your Hourly rate or switch booking mode to Daily Only" });
+        }
+        parsedHour = Math.round(parsedDay / 6);
       }
-      imageBuffer = Buffer.from(cleanB64, "base64");
-      if (!imageBuffer.length || imageBuffer.length > 2.5 * 1024 * 1024) {
-        return res.status(400).json({ success: false, message: "Vehicle photo must be under 2.5 MB" });
-      }
+    }
+
+    const parsedPhoto = parseBase64Image(imageBase64, 2.5 * 1024 * 1024, "Vehicle photo");
+    if (parsedPhoto.error) {
+      return res.status(400).json({ success: false, message: parsedPhoto.error });
     }
 
     const explicitUrl = imageUrl ? String(imageUrl).trim() : "";
-    if (!imageBuffer && !explicitUrl) {
+    if (!parsedPhoto.buffer && !explicitUrl) {
       return res.status(400).json({
         success: false,
         message: "Please capture or select a photo of your vehicle"
@@ -572,17 +753,21 @@ app.post("/api/vehicles", authMiddleware, async (req, res) => {
       registrationNumber: String(registrationNumber).trim().toUpperCase(),
       availableFrom: String(availableFrom).trim(),
       availableTo: String(availableTo).trim(),
+      availableFromMs: fromMs,
+      availableToMs: toMs,
+      allowedBookingType: normalizedMode,
       rcVerified: Boolean(rcVerified),
       insuranceValid: Boolean(insuranceValid),
       description: description ? String(description).trim() : "",
-      pricePerDay: parsedDay,
-      pricePerHour: Number.isFinite(parsedHour) && parsedHour > 0 ? parsedHour : Math.round(parsedDay / 6),
+      pricePerDay: normalizedMode === "hourly" ? 0 : Math.round(parsedDay),
+      pricePerHour: normalizedMode === "daily" ? 0 : Math.round(parsedHour),
+      securityDeposit: Math.round(parsedDeposit),
       imageUrl: explicitUrl,
-      ...(imageBuffer ? { imageData: imageBuffer, imageContentType } : {}),
+      ...(parsedPhoto.buffer ? { imageData: parsedPhoto.buffer, imageContentType: parsedPhoto.contentType } : {}),
       hostId: req.user.id
     });
 
-    if (imageBuffer && !explicitUrl) {
+    if (parsedPhoto.buffer && !explicitUrl) {
       const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
       const host = req.get("host");
       vehicle.imageUrl = `${proto}://${host}/api/vehicles/${vehicle._id}/image`;
@@ -665,12 +850,19 @@ app.get("/api/payments/config", (req, res) => {
 
 app.post("/api/payments/create-order", authMiddleware, async (req, res) => {
   try {
-    const { vehicleId, totalAmount, driverLicense } = req.body || {};
+    const {
+      vehicleId, totalAmount, durationType, idProofType, idProofNumber,
+      driverLicense, hasIdProofPhoto, idProofImageBase64
+    } = req.body || {};
     if (!vehicleId || !totalAmount) {
       return res.status(400).json({ success: false, message: "Vehicle and amount are required" });
     }
-    if (!driverLicense || String(driverLicense).trim().length < 6) {
-      return res.status(400).json({ success: false, message: "Valid Driving License number is required" });
+    const idCheck = validateAndFormatIdProof(idProofType, idProofNumber, driverLicense);
+    if (!idCheck.valid) {
+      return res.status(400).json({ success: false, message: idCheck.message });
+    }
+    if (!hasIdProofPhoto && !(idProofImageBase64 && String(idProofImageBase64).trim())) {
+      return res.status(400).json({ success: false, message: "Please capture or upload a photo of your DL, Aadhaar, or PAN card" });
     }
     if (!isValidObjectId(vehicleId)) {
       return res.status(400).json({ success: false, message: "Invalid vehicle ID" });
@@ -680,6 +872,13 @@ app.post("/api/payments/create-order", authMiddleware, async (req, res) => {
     if (!vehicle) return res.status(404).json({ success: false, message: "Vehicle not found" });
     if (!vehicle.isAvailable) {
       return res.status(409).json({ success: false, message: "This vehicle is already booked" });
+    }
+
+    if (durationType) {
+      const check = validateBookingAgainstVehicle(vehicle, req.body);
+      if (!check.ok) {
+        return res.status(check.status).json({ success: false, message: check.message });
+      }
     }
 
     const amountPaise = Math.max(100, Math.round(Number(totalAmount) * 100));
@@ -712,8 +911,10 @@ app.post("/api/payments/create-order", authMiddleware, async (req, res) => {
 async function finalizeBooking(req, res) {
   const {
     vehicleId, vehicleName, durationType,
-    pickupDate, dropoffDate, totalAmount, paymentMethod,
-    driverLicense, razorpayOrderId, razorpayPaymentId, razorpaySignature
+    pickupDate, dropoffDate, pickupTimestampMs, dropoffTimestampMs, durationUnits,
+    totalAmount, paymentMethod,
+    driverLicense, idProofType, idProofNumber, idProofImageBase64,
+    razorpayOrderId, razorpayPaymentId, razorpaySignature
   } = req.body || {};
 
   if (!vehicleId || !durationType || !pickupDate || !dropoffDate || !totalAmount) {
@@ -721,6 +922,18 @@ async function finalizeBooking(req, res) {
   }
   if (!isValidObjectId(vehicleId)) {
     return res.status(400).json({ success: false, message: "Invalid vehicle ID" });
+  }
+
+  const idCheck = validateAndFormatIdProof(idProofType, idProofNumber, driverLicense);
+  if (!idCheck.valid) {
+    return res.status(400).json({ success: false, message: idCheck.message });
+  }
+  const parsedIdPhoto = parseBase64Image(idProofImageBase64, 2.5 * 1024 * 1024, "ID proof photo");
+  if (parsedIdPhoto.error) {
+    return res.status(400).json({ success: false, message: parsedIdPhoto.error });
+  }
+  if (!parsedIdPhoto.buffer) {
+    return res.status(400).json({ success: false, message: "Please attach a clear photo of your DL, Aadhaar, or PAN card" });
   }
 
   // Verify Razorpay HMAC signature whenever Razorpay credentials and signature are used
@@ -740,16 +953,31 @@ async function finalizeBooking(req, res) {
     }
   }
 
+  // Check vehicle rules/rates/schedule before atomically claiming availability
+  const candidate = await Vehicle.findById(vehicleId);
+  if (!candidate) {
+    return res.status(404).json({ success: false, message: "Vehicle not found" });
+  }
+  if (!candidate.isAvailable) {
+    return res.status(409).json({ success: false, message: "This vehicle was just booked by someone else" });
+  }
+  const ruleCheck = validateBookingAgainstVehicle(candidate, {
+    durationType,
+    pickupTimestampMs,
+    dropoffTimestampMs,
+    durationUnits,
+    totalAmount
+  });
+  if (!ruleCheck.ok) {
+    return res.status(ruleCheck.status).json({ success: false, message: ruleCheck.message });
+  }
+
   const vehicle = await Vehicle.findOneAndUpdate(
     { _id: vehicleId, isAvailable: true },
     { $set: { isAvailable: false } },
     { new: true }
   );
   if (!vehicle) {
-    const exists = await Vehicle.findById(vehicleId);
-    if (!exists) {
-      return res.status(404).json({ success: false, message: "Vehicle not found" });
-    }
     return res.status(409).json({
       success: false,
       message: "This vehicle was just booked by someone else"
@@ -762,19 +990,38 @@ async function finalizeBooking(req, res) {
     vehicleCategory: vehicle.category,
     vehicleCity: vehicle.city,
     pickupAddress: vehicle.pickupAddress || vehicle.city,
-    driverLicense: driverLicense ? String(driverLicense).trim().toUpperCase() : "",
+    driverLicense: idCheck.type === "DL" ? idCheck.masked : "",
+    idProofType: idCheck.type,
+    idProofNumber: idCheck.masked,
+    idProofMasked: idCheck.masked,
+    idProofImageData: parsedIdPhoto.buffer,
+    idProofContentType: parsedIdPhoto.contentType,
     userId: req.user.id,
     durationType,
     pickupDate,
     dropoffDate,
-    totalAmount: Number(totalAmount),
+    pickupTimestampMs: Number(pickupTimestampMs || 0),
+    dropoffTimestampMs: Number(dropoffTimestampMs || 0),
+    rentalHours: durationType === "hourly" ? ruleCheck.units : 0,
+    securityDeposit: ruleCheck.expectedDeposit,
+    totalAmount: ruleCheck.expectedTotal,
     paymentMethod: paymentMethod || (razorpayPaymentId ? "Razorpay" : "UPI"),
-    paymentStatus: razorpaySignature ? "paid" : "paid",
+    paymentStatus: "paid",
     paymentId: razorpayPaymentId || ("TXN_" + Date.now()),
     orderId: razorpayOrderId || "",
     status: "confirmed"
   });
-  return res.status(201).json({ success: true, booking });
+
+  const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
+  const host = req.get("host");
+  if (host && booking._id) {
+    booking.idProofImageUrl = `${proto}://${host}/api/bookings/${booking._id}/id-proof`;
+    await booking.save();
+  }
+
+  const cleanBooking = booking.toObject ? booking.toObject() : { ...booking };
+  delete cleanBooking.idProofImageData;
+  return res.status(201).json({ success: true, booking: cleanBooking });
 }
 
 // ── Booking Routes ────────────────────────────────────────────────────────────
@@ -800,6 +1047,33 @@ app.get("/api/bookings/user", authMiddleware, async (req, res) => {
     res.json({ success: true, bookings });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get("/api/bookings/:id/id-proof", authMiddleware, async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).send("Invalid ID");
+    }
+    const booking = await Booking.findById(req.params.id).select("+idProofImageData idProofContentType userId vehicleId");
+    if (!booking || !booking.idProofImageData) {
+      return res.status(404).send("ID proof image not found");
+    }
+    let isAuthorized = String(booking.userId) === String(req.user.id);
+    if (!isAuthorized && booking.vehicleId) {
+      const vehicle = await Vehicle.findById(booking.vehicleId);
+      if (vehicle && String(vehicle.hostId) === String(req.user.id)) {
+        isAuthorized = true;
+      }
+    }
+    if (!isAuthorized) {
+      return res.status(403).send("Forbidden");
+    }
+    res.setHeader("Content-Type", booking.idProofContentType || "image/jpeg");
+    res.setHeader("Cache-Control", "private, max-age=300");
+    return res.send(booking.idProofImageData);
+  } catch (err) {
+    return res.status(500).send(err.message);
   }
 });
 
@@ -941,6 +1215,10 @@ async function seedDemoVehicles() {
       registrationNumber: "VL-DEMO-001",
       availableFrom: "Today, 06:00 AM",
       availableTo: "Open Availability",
+      availableFromMs: 0,
+      availableToMs: 0,
+      allowedBookingType: "both",
+      securityDeposit: 0,
       rcVerified: true,
       insuranceValid: true,
       hostId: systemUser._id,

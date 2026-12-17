@@ -7,6 +7,7 @@ Velorent ("we", "our", or "us") operates the Velorent mobile application. This p
 ## 1. Information We Collect
 - **Account Information:** Full name, email address, and phone number provided during registration or profile updates.
 - **Listing & Booking Data:** Vehicle details submitted by hosts, booking dates, duration, selected payment method label (e.g., UPI/Card/Wallet), and booking status.
+- **ID Proof Verification:** Driving License, Aadhaar, or PAN verification details and photo submitted at checkout (masked in booking summaries and protected behind authenticated endpoints).
 - **Technical Logs:** Basic server request logs needed for reliability and security.
 
 ## 2. How We Use Information
