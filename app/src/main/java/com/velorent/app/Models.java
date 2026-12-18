@@ -10,8 +10,10 @@ public class Models {
         @SerializedName("_id")   public String id;
         @SerializedName("name")  public String name;
         @SerializedName("email") public String email;
-        @SerializedName("phone") public String phone;
-        @SerializedName("token") public String token;
+        @SerializedName("phone")         public String phone;
+        @SerializedName("token")         public String token;
+        @SerializedName("ratingAverage") public double ratingAverage;
+        @SerializedName("ratingCount")   public int    ratingCount;
     }
 
     public static class Vehicle {
@@ -41,6 +43,9 @@ public class Models {
         @SerializedName("imageUrl")           public String  imageUrl;
         @SerializedName("isAvailable")        public boolean isAvailable;
         @SerializedName("hostId")             public String  hostId;
+        @SerializedName("hostName")           public String  hostName;
+        @SerializedName("hostRatingAverage")  public double  hostRatingAverage;
+        @SerializedName("hostRatingCount")    public int     hostRatingCount;
         public transient boolean isOfflineDemo = false;
 
         public String getNormalizedBookingType() {
@@ -66,20 +71,46 @@ public class Models {
         @SerializedName("idProofNumber")      public String idProofNumber;
         @SerializedName("idProofMasked")      public String idProofMasked;
         @SerializedName("idProofImageUrl")    public String idProofImageUrl;
-        @SerializedName("userId")             public String userId;
-        @SerializedName("durationType")       public String durationType;
-        @SerializedName("pickupDate")         public String pickupDate;
-        @SerializedName("dropoffDate")        public String dropoffDate;
-        @SerializedName("pickupTimestampMs")  public long   pickupTimestampMs;
-        @SerializedName("dropoffTimestampMs") public long   dropoffTimestampMs;
-        @SerializedName("rentalHours")        public int    rentalHours;
-        @SerializedName("securityDeposit")    public double securityDeposit;
-        @SerializedName("totalAmount")        public double totalAmount;
-        @SerializedName("paymentMethod")   public String paymentMethod;
-        @SerializedName("paymentStatus")   public String paymentStatus;
-        @SerializedName("paymentId")       public String paymentId;
-        @SerializedName("orderId")         public String orderId;
-        @SerializedName("status")          public String status;
+        @SerializedName("userId")             public String  userId;
+        @SerializedName("hostId")             public String  hostId;
+        @SerializedName("hostName")           public String  hostName;
+        @SerializedName("renterName")         public String  renterName;
+        @SerializedName("durationType")       public String  durationType;
+        @SerializedName("pickupDate")         public String  pickupDate;
+        @SerializedName("dropoffDate")        public String  dropoffDate;
+        @SerializedName("pickupTimestampMs")  public long    pickupTimestampMs;
+        @SerializedName("dropoffTimestampMs") public long    dropoffTimestampMs;
+        @SerializedName("rentalHours")        public int     rentalHours;
+        @SerializedName("securityDeposit")    public double  securityDeposit;
+        @SerializedName("totalAmount")        public double  totalAmount;
+        @SerializedName("paymentMethod")      public String  paymentMethod;
+        @SerializedName("paymentStatus")      public String  paymentStatus;
+        @SerializedName("paymentId")          public String  paymentId;
+        @SerializedName("orderId")            public String  orderId;
+        @SerializedName("status")             public String  status;
+        @SerializedName("renterRatedHost")    public boolean renterRatedHost;
+        @SerializedName("hostRatedRenter")    public boolean hostRatedRenter;
+        @SerializedName("renterToHostRating") public int     renterToHostRating;
+        @SerializedName("renterToHostComment") public String renterToHostComment;
+        @SerializedName("hostToRenterRating") public int     hostToRenterRating;
+        @SerializedName("hostToRenterComment") public String hostToRenterComment;
+    }
+
+    public static class Review {
+        @SerializedName("_id")          public String id;
+        @SerializedName("bookingId")    public String bookingId;
+        @SerializedName("vehicleId")    public String vehicleId;
+        @SerializedName("vehicleName")  public String vehicleName;
+        @SerializedName("fromUserName") public String fromUserName;
+        @SerializedName("toUserName")   public String toUserName;
+        @SerializedName("role")         public String role;
+        @SerializedName("rating")       public int    rating;
+        @SerializedName("comment")      public String comment;
+    }
+
+    public static class RatingSummary {
+        @SerializedName("ratingAverage") public double ratingAverage;
+        @SerializedName("ratingCount")   public int    ratingCount;
     }
 
     public static class GenericResponse {
@@ -100,9 +131,18 @@ public class Models {
     }
 
     public static class VehicleResponse {
-        @SerializedName("success") public boolean success;
-        @SerializedName("message") public String  message;
-        @SerializedName("vehicle") public Vehicle vehicle;
+        @SerializedName("success") public boolean      success;
+        @SerializedName("message") public String       message;
+        @SerializedName("vehicle") public Vehicle      vehicle;
+        @SerializedName("reviews") public List<Review> reviews;
+    }
+
+    public static class FeedbackResponse {
+        @SerializedName("success")      public boolean       success;
+        @SerializedName("message")      public String        message;
+        @SerializedName("booking")      public Booking       booking;
+        @SerializedName("review")       public Review        review;
+        @SerializedName("targetRating") public RatingSummary targetRating;
     }
 
     public static class BookingsResponse {

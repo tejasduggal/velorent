@@ -133,6 +133,20 @@ public class ApiClient {
         @GET("api/bookings/user")
         Call<Models.BookingsResponse> getUserBookings(@Header("Authorization") String token);
 
+        @GET("api/bookings/host")
+        Call<Models.BookingsResponse> getHostBookings(@Header("Authorization") String token);
+
+        @PATCH("api/bookings/{id}/complete")
+        Call<Models.BookingResponse> completeBooking(
+                @Header("Authorization") String token,
+                @Path("id") String id);
+
+        @POST("api/bookings/{id}/feedback")
+        Call<Models.FeedbackResponse> submitFeedback(
+                @Header("Authorization") String token,
+                @Path("id") String id,
+                @Body Map<String, Object> body);
+
         @PATCH("api/bookings/{id}/cancel")
         Call<Models.BookingResponse> cancelBooking(
                 @Header("Authorization") String token,

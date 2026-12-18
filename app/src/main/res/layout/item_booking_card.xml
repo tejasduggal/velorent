@@ -74,10 +74,29 @@
         android:id="@+id/tvBookingPaymentInfo"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="10dp"
+        android:layout_marginBottom="4dp"
         android:text="Paid via Razorpay"
         android:textColor="@color/neon_blue"
         android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/tvBookingPartner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="4dp"
+        android:text="Host: Velorent"
+        android:textColor="@color/text_secondary"
+        android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/tvBookingFeedbackSummary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:text="✓ Rated ★5"
+        android:textColor="@color/success"
+        android:textSize="12sp"
+        android:visibility="gone" />
 
     <!-- Divider -->
     <View
@@ -117,19 +136,37 @@
         </LinearLayout>
 
         <Button
+            android:id="@+id/btnCompleteBooking"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/bg_button_neon"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingStart="12dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="0dp"
+            android:text="Complete Ride"
+            android:textColor="@color/white"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            app:backgroundTint="@null" />
+
+        <Button
             android:id="@+id/btnCancelBooking"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
             android:background="@drawable/bg_badge_booked"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingStart="14dp"
+            android:paddingStart="12dp"
             android:paddingTop="0dp"
-            android:paddingEnd="14dp"
+            android:paddingEnd="12dp"
             android:paddingBottom="0dp"
-            android:text="Cancel Trip"
+            android:text="Cancel"
             android:textColor="@color/error"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold"
             app:backgroundTint="@null" />
     </LinearLayout>

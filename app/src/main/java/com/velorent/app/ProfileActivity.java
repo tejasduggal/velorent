@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.location.Address;
 import android.location.Geocoder;
 import android.location.Location;
@@ -17,6 +18,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -27,6 +29,7 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.RatingBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -57,8 +60,8 @@ public class ProfileActivity extends AppCompatActivity {
 
     private LinearLayout renterSection, hostSection, layoutPriceDayContainer, layoutPriceHourContainer;
     private Button btnRenterMode, btnHostMode, btnHostModeBoth, btnHostModeDaily, btnHostModeHourly, btnSubmitListing;
-    private RecyclerView rvBookings, rvMyListings;
-    private TextView tvNoBookings, tvNoListings, tvProfileName, tvProfileEmail, tvProfilePhone, tvProfileInitial;
+    private RecyclerView rvBookings, rvMyListings, rvHostBookings;
+    private TextView tvNoBookings, tvNoListings, tvNoHostBookings, tvProfileName, tvProfileEmail, tvProfilePhone, tvProfileRating, tvProfileInitial;
     private ProgressBar bookingsProgress, hostProgress;
 
     private ImageView ivHostPhotoPreview;
@@ -126,6 +129,7 @@ public class ProfileActivity extends AppCompatActivity {
         tvProfileName = findViewById(R.id.tvProfileName);
         tvProfileEmail = findViewById(R.id.tvProfileEmail);
         tvProfilePhone = findViewById(R.id.tvProfilePhone);
+        tvProfileRating = findViewById(R.id.tvProfileRating);
         tvProfileInitial = findViewById(R.id.tvProfileInitial);
         renterSection = findViewById(R.id.renterSection);
         hostSection = findViewById(R.id.hostSection);
@@ -133,8 +137,10 @@ public class ProfileActivity extends AppCompatActivity {
         btnHostMode = findViewById(R.id.btnHostMode);
         rvBookings = findViewById(R.id.rvBookings);
         rvMyListings = findViewById(R.id.rvMyListings);
+        rvHostBookings = findViewById(R.id.rvHostBookings);
         tvNoBookings = findViewById(R.id.tvNoBookings);
         tvNoListings = findViewById(R.id.tvNoListings);
+        tvNoHostBookings = findViewById(R.id.tvNoHostBookings);
         bookingsProgress = findViewById(R.id.bookingsProgress);
         hostProgress = findViewById(R.id.hostProgress);
 
@@ -178,6 +184,7 @@ public class ProfileActivity extends AppCompatActivity {
 
         rvBookings.setLayoutManager(new LinearLayoutManager(this));
         rvMyListings.setLayoutManager(new LinearLayoutManager(this));
+        rvHostBookings.setLayoutManager(new LinearLayoutManager(this));
 
         btnRenterMode.setOnClickListener(v -> switchMode(false));
         btnHostMode.setOnClickListener(v -> switchMode(true));
@@ -204,6 +211,7 @@ public class ProfileActivity extends AppCompatActivity {
 
         String tab = getIntent().getStringExtra("tab");
         switchMode("host".equals(tab));
+        refreshProfileRating();
     }
 
     @Override
@@ -401,10 +409,37 @@ public class ProfileActivity extends AppCompatActivity {
         String name = prefs.getString("userName", "User");
         String email = prefs.getString("userEmail", "");
         String phone = prefs.getString("userPhone", "");
+        float avg = prefs.getFloat("ratingAverage", 0f);
+        int count = prefs.getInt("ratingCount", 0);
         tvProfileName.setText(name);
         tvProfileEmail.setText(email);
         tvProfilePhone.setText(phone);
         tvProfileInitial.setText(UiUtils.safeInitial(name));
+        tvProfileRating.setText(count > 0
+                ? String.format(Locale.US, "★ %.1f Rating (%d %s)", avg, count, count == 1 ? "review" : "reviews")
+                : "★ New Member • Complete rides to build rating");
+    }
+
+    private void refreshProfileRating() {
+        ApiClient.getService().getMe(token).enqueue(new Callback<Models.AuthResponse>() {
+            @Override
+            public void onResponse(Call<Models.AuthResponse> call, Response<Models.AuthResponse> r) {
+                if (r.isSuccessful() && r.body() != null && r.body().success && r.body().user != null) {
+                    Models.User u = r.body().user;
+                    prefs.edit()
+                            .putString("userName", u.name)
+                            .putString("userPhone", u.phone)
+                            .putFloat("ratingAverage", (float) u.ratingAverage)
+                            .putInt("ratingCount", u.ratingCount)
+                            .apply();
+                    bindProfileHeader();
+                }
+            }
+
+            @Override
+            public void onFailure(Call<Models.AuthResponse> call, Throwable t) {
+            }
+        });
     }
 
     private void switchMode(boolean host) {
@@ -414,6 +449,7 @@ public class ProfileActivity extends AppCompatActivity {
         if (host) {
             UiUtils.styleSegmentButtons(this, btnHostMode, btnRenterMode);
             loadMyListings();
+            loadHostBookings();
         } else {
             UiUtils.styleSegmentButtons(this, btnRenterMode, btnHostMode);
             loadBookings();
@@ -519,7 +555,11 @@ public class ProfileActivity extends AppCompatActivity {
                 if (r.isSuccessful() && r.body() != null && r.body().success && r.body().bookings != null) {
                     List<Models.Booking> list = r.body().bookings;
                     tvNoBookings.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
-                    rvBookings.setAdapter(new BookingAdapter(ProfileActivity.this, list, ProfileActivity.this::confirmCancelBooking));
+                    rvBookings.setAdapter(new BookingAdapter(ProfileActivity.this, list, false, new BookingActionListener() {
+                        @Override public void onCancel(Models.Booking b) { confirmCancelBooking(b); }
+                        @Override public void onComplete(Models.Booking b) { confirmCompleteRide(b, false); }
+                        @Override public void onRate(Models.Booking b) { showFeedbackDialog(b, false); }
+                    }));
                 } else {
                     tvNoBookings.setVisibility(View.VISIBLE);
                 }
@@ -532,6 +572,178 @@ public class ProfileActivity extends AppCompatActivity {
                 Toast.makeText(ProfileActivity.this, getString(R.string.network_error), Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private void loadHostBookings() {
+        ApiClient.getService().getHostBookings(token).enqueue(new Callback<Models.BookingsResponse>() {
+            @Override
+            public void onResponse(Call<Models.BookingsResponse> call, Response<Models.BookingsResponse> r) {
+                if (r.code() == 401) {
+                    UiUtils.clearSessionAndGoAuth(ProfileActivity.this);
+                    return;
+                }
+                if (r.isSuccessful() && r.body() != null && r.body().success && r.body().bookings != null) {
+                    List<Models.Booking> list = r.body().bookings;
+                    tvNoHostBookings.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
+                    rvHostBookings.setAdapter(new BookingAdapter(ProfileActivity.this, list, true, new BookingActionListener() {
+                        @Override public void onCancel(Models.Booking b) {}
+                        @Override public void onComplete(Models.Booking b) { confirmCompleteRide(b, true); }
+                        @Override public void onRate(Models.Booking b) { showFeedbackDialog(b, true); }
+                    }));
+                } else {
+                    tvNoHostBookings.setVisibility(View.VISIBLE);
+                }
+            }
+
+            @Override
+            public void onFailure(Call<Models.BookingsResponse> call, Throwable t) {
+                tvNoHostBookings.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    private void confirmCompleteRide(Models.Booking booking, boolean hostView) {
+        String person = hostView
+                ? (booking.renterName != null && !booking.renterName.isEmpty() ? booking.renterName : "the renter")
+                : (booking.hostName != null && !booking.hostName.isEmpty() ? booking.hostName : "the host");
+        new AlertDialog.Builder(this, R.style.Theme_Velorent_Dialog)
+                .setTitle("Complete Ride")
+                .setMessage("Mark your ride in " + (booking.vehicleName != null ? booking.vehicleName : "this vehicle")
+                        + " as completed? You can rate " + person + " right after.")
+                .setNegativeButton("Not Yet", null)
+                .setPositiveButton("Complete Ride", (d, w) -> {
+                    bookingsProgress.setVisibility(View.VISIBLE);
+                    ApiClient.getService().completeBooking(token, booking.id).enqueue(new Callback<Models.BookingResponse>() {
+                        @Override
+                        public void onResponse(Call<Models.BookingResponse> call, Response<Models.BookingResponse> r) {
+                            bookingsProgress.setVisibility(View.GONE);
+                            if (r.code() == 401) {
+                                UiUtils.clearSessionAndGoAuth(ProfileActivity.this);
+                                return;
+                            }
+                            if (r.isSuccessful() && r.body() != null && r.body().success && r.body().booking != null) {
+                                Toast.makeText(ProfileActivity.this, "Ride completed! Share your feedback.", Toast.LENGTH_SHORT).show();
+                                if (hostView) {
+                                    loadHostBookings();
+                                    loadMyListings();
+                                } else {
+                                    loadBookings();
+                                }
+                                showFeedbackDialog(r.body().booking, hostView);
+                            } else {
+                                Toast.makeText(ProfileActivity.this,
+                                        ApiClient.parseErrorMessage(r, "Could not complete ride"),
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                        }
+
+                        @Override
+                        public void onFailure(Call<Models.BookingResponse> call, Throwable t) {
+                            bookingsProgress.setVisibility(View.GONE);
+                            Toast.makeText(ProfileActivity.this, getString(R.string.network_error), Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                })
+                .show();
+    }
+
+    private void showFeedbackDialog(Models.Booking booking, boolean hostView) {
+        String targetRole = hostView ? "Renter" : "Host";
+        String targetName = hostView
+                ? (booking.renterName != null && !booking.renterName.isEmpty() ? booking.renterName : "Renter")
+                : (booking.hostName != null && !booking.hostName.isEmpty() ? booking.hostName : "Vehicle Host");
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (20 * density);
+        container.setPadding(pad, (int) (10 * density), pad, 0);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText((booking.vehicleName != null ? booking.vehicleName : "Ride") + " • Feedback for " + targetName);
+        subtitle.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
+        subtitle.setTextSize(13f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        subLp.bottomMargin = (int) (12 * density);
+        subtitle.setLayoutParams(subLp);
+        container.addView(subtitle);
+
+        RatingBar ratingBar = new RatingBar(this, null, android.R.attr.ratingBarStyle);
+        ratingBar.setNumStars(5);
+        ratingBar.setStepSize(1.0f);
+        ratingBar.setRating(5.0f);
+        ratingBar.setIsIndicator(false);
+        ColorStateList goldTint = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.warning));
+        ratingBar.setProgressTintList(goldTint);
+        ratingBar.setSecondaryProgressTintList(goldTint);
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rbLp.gravity = Gravity.CENTER_HORIZONTAL;
+        ratingBar.setLayoutParams(rbLp);
+        container.addView(ratingBar);
+
+        TextView ratingCaption = new TextView(this);
+        ratingCaption.setGravity(Gravity.CENTER);
+        ratingCaption.setText("5 ★ — Excellent");
+        ratingCaption.setTextColor(ContextCompat.getColor(this, R.color.neon_blue));
+        ratingCaption.setTextSize(13f);
+        LinearLayout.LayoutParams capLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        capLp.topMargin = (int) (6 * density);
+        capLp.bottomMargin = (int) (12 * density);
+        ratingCaption.setLayoutParams(capLp);
+        container.addView(ratingCaption);
+
+        String[] labels = {"Poor", "Fair", "Good", "Great", "Excellent"};
+        ratingBar.setOnRatingBarChangeListener((bar, r, fromUser) -> {
+            int stars = Math.max(1, Math.min(5, Math.round(r)));
+            if (r < 1.0f) bar.setRating(1.0f);
+            ratingCaption.setText(stars + " ★ — " + labels[stars - 1]);
+        });
+
+        EditText etComment = buildDarkInput("Write feedback about " + targetName + " (optional)", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        etComment.setMinLines(3);
+        etComment.setGravity(Gravity.TOP | Gravity.START);
+        container.addView(etComment);
+
+        new AlertDialog.Builder(this, R.style.Theme_Velorent_Dialog)
+                .setTitle("Rate " + targetRole + ": " + targetName)
+                .setView(container)
+                .setNegativeButton("Later", null)
+                .setPositiveButton("Submit Feedback", (d, w) -> {
+                    int stars = Math.max(1, Math.min(5, Math.round(ratingBar.getRating())));
+                    String comment = etComment.getText().toString().trim();
+
+                    Map<String, Object> body = new HashMap<>();
+                    body.put("rating", stars);
+                    body.put("comment", comment);
+                    body.put("role", hostView ? "host_to_renter" : "renter_to_host");
+
+                    ApiClient.getService().submitFeedback(token, booking.id, body)
+                            .enqueue(new Callback<Models.FeedbackResponse>() {
+                                @Override
+                                public void onResponse(Call<Models.FeedbackResponse> call, Response<Models.FeedbackResponse> r) {
+                                    if (r.isSuccessful() && r.body() != null && r.body().success) {
+                                        Toast.makeText(ProfileActivity.this, "Feedback submitted! Thank you.", Toast.LENGTH_SHORT).show();
+                                        if (hostView) loadHostBookings();
+                                        else loadBookings();
+                                        refreshProfileRating();
+                                    } else {
+                                        Toast.makeText(ProfileActivity.this,
+                                                ApiClient.parseErrorMessage(r, "Could not submit feedback"),
+                                                Toast.LENGTH_LONG).show();
+                                    }
+                                }
+
+                                @Override
+                                public void onFailure(Call<Models.FeedbackResponse> call, Throwable t) {
+                                    Toast.makeText(ProfileActivity.this, getString(R.string.network_error), Toast.LENGTH_SHORT).show();
+                                }
+                            });
+                })
+                .show();
     }
 
     private void confirmCancelBooking(Models.Booking booking) {
@@ -796,8 +1008,10 @@ public class ProfileActivity extends AppCompatActivity {
         chkHostTerms.setChecked(false);
     }
 
-    interface BookingCancelListener {
+    interface BookingActionListener {
         void onCancel(Models.Booking booking);
+        void onComplete(Models.Booking booking);
+        void onRate(Models.Booking booking);
     }
 
     interface HostActionListener {
@@ -808,12 +1022,14 @@ public class ProfileActivity extends AppCompatActivity {
 
         private final Context context;
         private final List<Models.Booking> data;
-        private final BookingCancelListener cancelListener;
+        private final boolean hostView;
+        private final BookingActionListener actionListener;
 
-        BookingAdapter(Context ctx, List<Models.Booking> data, BookingCancelListener cancelListener) {
+        BookingAdapter(Context ctx, List<Models.Booking> data, boolean hostView, BookingActionListener actionListener) {
             this.context = ctx;
             this.data = data;
-            this.cancelListener = cancelListener;
+            this.hostView = hostView;
+            this.actionListener = actionListener;
         }
 
         @NonNull
@@ -835,22 +1051,61 @@ public class ProfileActivity extends AppCompatActivity {
             h.tvPickup.setText("Pickup: " + (b.pickupAddress != null && !b.pickupAddress.isEmpty() ? b.pickupAddress : b.vehicleCity));
             String payLabel = (b.paymentMethod != null ? b.paymentMethod : "Paid")
                     + (b.paymentId != null && !b.paymentId.isEmpty() ? " • " + b.paymentId : "");
-            String idLabel = (b.idProofMasked != null && !b.idProofMasked.isEmpty())
-                    ? "\nID Verified: " + (b.idProofType != null ? b.idProofType : "ID") + " (" + b.idProofMasked + ")"
+            h.tvPaymentInfo.setText("Paid via " + payLabel);
+
+            String idInfo = (b.idProofMasked != null && !b.idProofMasked.isEmpty())
+                    ? " • " + (b.idProofType != null ? b.idProofType : "ID") + " (" + b.idProofMasked + ")"
                     : "";
-            h.tvPaymentInfo.setText("Paid via " + payLabel + idLabel);
+            if (hostView) {
+                String renter = (b.renterName != null && !b.renterName.isEmpty()) ? b.renterName : "Renter";
+                h.tvPartner.setText("Renter: " + renter + idInfo);
+            } else {
+                String host = (b.hostName != null && !b.hostName.isEmpty()) ? b.hostName : "Vehicle Host";
+                h.tvPartner.setText("Host: " + host + idInfo);
+            }
             h.tvTotal.setText(UiUtils.formatInr(b.totalAmount));
 
             boolean confirmed = "confirmed".equalsIgnoreCase(b.status);
-            h.tvStatus.setText(confirmed ? "Confirmed" : "Cancelled");
-            h.tvStatus.setBackgroundResource(confirmed
-                    ? R.drawable.bg_badge_available
-                    : R.drawable.bg_badge_booked);
-            h.tvStatus.setTextColor(ContextCompat.getColor(context,
-                    confirmed ? R.color.success : R.color.error));
+            boolean completed = "completed".equalsIgnoreCase(b.status);
 
-            h.btnCancel.setVisibility(confirmed ? View.VISIBLE : View.GONE);
-            h.btnCancel.setOnClickListener(v -> cancelListener.onCancel(b));
+            if (confirmed) {
+                h.tvStatus.setText("Confirmed");
+                h.tvStatus.setBackgroundResource(R.drawable.bg_badge_available);
+                h.tvStatus.setTextColor(ContextCompat.getColor(context, R.color.success));
+                h.btnComplete.setVisibility(View.VISIBLE);
+                h.btnComplete.setText("✓ Complete Ride");
+                h.btnComplete.setOnClickListener(v -> actionListener.onComplete(b));
+                h.btnCancel.setVisibility(hostView ? View.GONE : View.VISIBLE);
+                h.btnCancel.setOnClickListener(v -> actionListener.onCancel(b));
+                h.tvFeedbackSummary.setVisibility(View.GONE);
+            } else if (completed) {
+                h.tvStatus.setText("Completed");
+                h.tvStatus.setBackgroundResource(R.drawable.bg_chip_active);
+                h.tvStatus.setTextColor(ContextCompat.getColor(context, R.color.neon_blue));
+                h.btnCancel.setVisibility(View.GONE);
+
+                boolean alreadyRated = hostView ? b.hostRatedRenter : b.renterRatedHost;
+                if (alreadyRated) {
+                    int myStars = hostView ? b.hostToRenterRating : b.renterToHostRating;
+                    String myComment = hostView ? b.hostToRenterComment : b.renterToHostComment;
+                    h.btnComplete.setVisibility(View.GONE);
+                    h.tvFeedbackSummary.setVisibility(View.VISIBLE);
+                    h.tvFeedbackSummary.setText("✓ Feedback sent: ★" + myStars
+                            + (myComment != null && !myComment.isEmpty() ? " — \"" + myComment + "\"" : ""));
+                } else {
+                    h.tvFeedbackSummary.setVisibility(View.GONE);
+                    h.btnComplete.setVisibility(View.VISIBLE);
+                    h.btnComplete.setText(hostView ? "★ Rate Renter" : "★ Rate Host");
+                    h.btnComplete.setOnClickListener(v -> actionListener.onRate(b));
+                }
+            } else {
+                h.tvStatus.setText("Cancelled");
+                h.tvStatus.setBackgroundResource(R.drawable.bg_badge_booked);
+                h.tvStatus.setTextColor(ContextCompat.getColor(context, R.color.error));
+                h.btnComplete.setVisibility(View.GONE);
+                h.btnCancel.setVisibility(View.GONE);
+                h.tvFeedbackSummary.setVisibility(View.GONE);
+            }
         }
 
         @Override
@@ -859,8 +1114,8 @@ public class ProfileActivity extends AppCompatActivity {
         }
 
         static class VH extends RecyclerView.ViewHolder {
-            TextView tvId, tvVehicle, tvDates, tvPickup, tvPaymentInfo, tvTotal, tvStatus;
-            Button btnCancel;
+            TextView tvId, tvVehicle, tvDates, tvPickup, tvPaymentInfo, tvPartner, tvFeedbackSummary, tvTotal, tvStatus;
+            Button btnComplete, btnCancel;
 
             VH(View v) {
                 super(v);
@@ -869,8 +1124,11 @@ public class ProfileActivity extends AppCompatActivity {
                 tvDates = v.findViewById(R.id.tvBookingDates);
                 tvPickup = v.findViewById(R.id.tvBookingPickup);
                 tvPaymentInfo = v.findViewById(R.id.tvBookingPaymentInfo);
+                tvPartner = v.findViewById(R.id.tvBookingPartner);
+                tvFeedbackSummary = v.findViewById(R.id.tvBookingFeedbackSummary);
                 tvTotal = v.findViewById(R.id.tvBookingTotal);
                 tvStatus = v.findViewById(R.id.tvBookingStatus);
+                btnComplete = v.findViewById(R.id.btnCompleteBooking);
                 btnCancel = v.findViewById(R.id.btnCancelBooking);
             }
         }

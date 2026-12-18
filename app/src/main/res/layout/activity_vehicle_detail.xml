@@ -433,9 +433,19 @@
                     android:id="@+id/tvDetailRegNumber"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
                     android:text="Plate: Registered Vehicle"
                     android:textColor="@color/text_hint"
                     android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvDetailHostRating"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Host: Velorent Verified Host"
+                    android:textColor="@color/warning"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <View
@@ -521,6 +531,33 @@
                     android:text="per day"
                     android:textColor="@color/text_hint"
                     android:textSize="14sp" />
+            </LinearLayout>
+
+            <!-- Recent Host & Ride Reviews -->
+            <LinearLayout
+                android:id="@+id/layoutDetailReviews"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="14dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="Recent Rider Feedback"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/containerDetailReviews"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
             </LinearLayout>
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>

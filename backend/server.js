@@ -34,6 +34,8 @@ const userSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   phone: { type: String, required: true, trim: true },
   password: { type: String, required: true },
+  ratingAverage: { type: Number, default: 0 },
+  ratingCount: { type: Number, default: 0 },
   createdAt: { type: Date, default: Date.now }
 });
 const User = mongoose.models.User || mongoose.model("User", userSchema);
@@ -87,6 +89,9 @@ const vehicleSchema = new mongoose.Schema({
   imageContentType: { type: String, default: "image/jpeg" },
   isAvailable: { type: Boolean, default: true },
   hostId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  hostName: { type: String, default: "", trim: true },
+  hostRatingAverage: { type: Number, default: 0 },
+  hostRatingCount: { type: Number, default: 0 },
   createdAt: { type: Date, default: Date.now }
 });
 const Vehicle = mongoose.models.Vehicle || mongoose.model("Vehicle", vehicleSchema);
@@ -105,6 +110,9 @@ const bookingSchema = new mongoose.Schema({
   idProofContentType: { type: String, default: "image/jpeg" },
   idProofImageUrl: { type: String, default: "", trim: true },
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  hostId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+  hostName: { type: String, default: "", trim: true },
+  renterName: { type: String, default: "", trim: true },
   durationType: { type: String, enum: ["daily", "hourly"], required: true },
   pickupDate: { type: String, required: true, trim: true },
   dropoffDate: { type: String, required: true, trim: true },
@@ -117,10 +125,32 @@ const bookingSchema = new mongoose.Schema({
   paymentStatus: { type: String, enum: ["paid", "pending", "demo"], default: "paid" },
   paymentId: { type: String, default: "", trim: true },
   orderId: { type: String, default: "", trim: true },
-  status: { type: String, enum: ["confirmed", "cancelled"], default: "confirmed" },
+  status: { type: String, enum: ["confirmed", "completed", "cancelled"], default: "confirmed" },
+  completedAt: { type: Date },
+  renterRatedHost: { type: Boolean, default: false },
+  hostRatedRenter: { type: Boolean, default: false },
+  renterToHostRating: { type: Number, default: 0 },
+  renterToHostComment: { type: String, default: "", trim: true },
+  hostToRenterRating: { type: Number, default: 0 },
+  hostToRenterComment: { type: String, default: "", trim: true },
   createdAt: { type: Date, default: Date.now }
 });
 const Booking = mongoose.models.Booking || mongoose.model("Booking", bookingSchema);
+
+const reviewSchema = new mongoose.Schema({
+  bookingId: { type: mongoose.Schema.Types.ObjectId, ref: "Booking", required: true },
+  vehicleId: { type: mongoose.Schema.Types.ObjectId, ref: "Vehicle" },
+  vehicleName: { type: String, default: "", trim: true },
+  fromUserId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  fromUserName: { type: String, default: "", trim: true },
+  toUserId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  toUserName: { type: String, default: "", trim: true },
+  role: { type: String, enum: ["renter_to_host", "host_to_renter"], required: true },
+  rating: { type: Number, required: true, min: 1, max: 5 },
+  comment: { type: String, default: "", trim: true },
+  createdAt: { type: Date, default: Date.now }
+});
+const Review = mongoose.models.Review || mongoose.model("Review", reviewSchema);
 
 // ── Serverless-Safe Database Initialization ───────────────────────────────────
 let dbInitPromise = null;
@@ -328,10 +358,26 @@ function sanitizeUser(user, token) {
     _id: user._id,
     name: user.name,
     email: user.email,
-    phone: user.phone
+    phone: user.phone,
+    ratingAverage: Number(user.ratingAverage || 0),
+    ratingCount: Number(user.ratingCount || 0)
   };
   if (token) payload.token = token;
   return payload;
+}
+
+async function resolveBookingParticipant(booking, reqUserId) {
+  const isRenter = String(booking.userId) === String(reqUserId);
+  let hostId = booking.hostId ? String(booking.hostId) : null;
+  let vehicle = null;
+  if (!hostId && booking.vehicleId) {
+    vehicle = await Vehicle.findById(booking.vehicleId);
+    if (vehicle && vehicle.hostId) {
+      hostId = String(vehicle.hostId);
+    }
+  }
+  const isHost = Boolean(hostId && String(hostId) === String(reqUserId));
+  return { isRenter, isHost, hostId, vehicle };
 }
 
 function authMiddleware(req, res, next) {
@@ -353,7 +399,7 @@ function authMiddleware(req, res, next) {
 
 // ── Health Routes ─────────────────────────────────────────────────────────────
 app.get("/", (req, res) => {
-  res.json({ ok: true, service: "velorent-api", version: "1.3.0" });
+  res.json({ ok: true, service: "velorent-api", version: "1.4.0" });
 });
 
 app.get("/health", async (req, res) => {
@@ -656,7 +702,21 @@ app.get("/api/vehicles/:id", async (req, res) => {
     }
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, message: "Vehicle not found" });
-    res.json({ success: true, vehicle });
+    const vObj = vehicle.toObject ? vehicle.toObject() : { ...vehicle };
+    if ((!vObj.hostName || !vObj.hostRatingCount) && vObj.hostId) {
+      const host = await User.findById(vObj.hostId).select("-password");
+      if (host) {
+        if (!vObj.hostName) vObj.hostName = host.name;
+        vObj.hostRatingAverage = Number(host.ratingAverage || 0);
+        vObj.hostRatingCount = Number(host.ratingCount || 0);
+      }
+    }
+    let reviews = [];
+    if (vObj.hostId) {
+      const list = await Review.find({ toUserId: vObj.hostId, role: "renter_to_host" }).sort({ createdAt: -1 });
+      reviews = list.slice(0, 5);
+    }
+    res.json({ success: true, vehicle: vObj, reviews });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -739,6 +799,7 @@ app.post("/api/vehicles", authMiddleware, async (req, res) => {
       });
     }
 
+    const hostUser = await User.findById(req.user.id).select("-password");
     const vehicle = await Vehicle.create({
       name: String(name).trim(),
       model: String(model).trim(),
@@ -764,7 +825,10 @@ app.post("/api/vehicles", authMiddleware, async (req, res) => {
       securityDeposit: Math.round(parsedDeposit),
       imageUrl: explicitUrl,
       ...(parsedPhoto.buffer ? { imageData: parsedPhoto.buffer, imageContentType: parsedPhoto.contentType } : {}),
-      hostId: req.user.id
+      hostId: req.user.id,
+      hostName: hostUser ? hostUser.name : "",
+      hostRatingAverage: hostUser ? Number(hostUser.ratingAverage || 0) : 0,
+      hostRatingCount: hostUser ? Number(hostUser.ratingCount || 0) : 0
     });
 
     if (parsedPhoto.buffer && !explicitUrl) {
@@ -984,6 +1048,11 @@ async function finalizeBooking(req, res) {
     });
   }
 
+  const [renterUser, hostUser] = await Promise.all([
+    User.findById(req.user.id).select("-password"),
+    vehicle.hostId ? User.findById(vehicle.hostId).select("-password") : Promise.resolve(null)
+  ]);
+
   const booking = await Booking.create({
     vehicleId: vehicle._id,
     vehicleName: vehicleName || vehicle.name,
@@ -997,6 +1066,9 @@ async function finalizeBooking(req, res) {
     idProofImageData: parsedIdPhoto.buffer,
     idProofContentType: parsedIdPhoto.contentType,
     userId: req.user.id,
+    hostId: vehicle.hostId,
+    hostName: hostUser ? hostUser.name : (vehicle.hostName || "Vehicle Host"),
+    renterName: renterUser ? renterUser.name : "Renter",
     durationType,
     pickupDate,
     dropoffDate,
@@ -1050,6 +1122,22 @@ app.get("/api/bookings/user", authMiddleware, async (req, res) => {
   }
 });
 
+app.get("/api/bookings/host", authMiddleware, async (req, res) => {
+  try {
+    const myVehicles = await Vehicle.find({ hostId: req.user.id }).sort({ createdAt: -1 });
+    const myVehicleIds = myVehicles.map((v) => v._id);
+    const bookings = await Booking.find({
+      $or: [
+        { hostId: req.user.id },
+        ...(myVehicleIds.length ? [{ vehicleId: { $in: myVehicleIds } }] : [])
+      ]
+    }).sort({ createdAt: -1 });
+    res.json({ success: true, bookings });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 app.get("/api/bookings/:id/id-proof", authMiddleware, async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) {
@@ -1087,6 +1175,9 @@ app.patch("/api/bookings/:id/cancel", authMiddleware, async (req, res) => {
     if (booking.status === "cancelled") {
       return res.status(400).json({ success: false, message: "Booking is already cancelled" });
     }
+    if (booking.status === "completed") {
+      return res.status(400).json({ success: false, message: "Completed rides cannot be cancelled" });
+    }
 
     booking.status = "cancelled";
     await booking.save();
@@ -1096,6 +1187,152 @@ app.patch("/api/bookings/:id/cancel", authMiddleware, async (req, res) => {
     }
 
     res.json({ success: true, booking });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.patch("/api/bookings/:id/complete", authMiddleware, async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid booking ID" });
+    }
+    const booking = await Booking.findById(req.params.id);
+    if (!booking) return res.status(404).json({ success: false, message: "Booking not found" });
+
+    const { isRenter, isHost, hostId } = await resolveBookingParticipant(booking, req.user.id);
+    if (!isRenter && !isHost) {
+      return res.status(403).json({ success: false, message: "Not authorized to complete this ride" });
+    }
+    if (booking.status === "cancelled") {
+      return res.status(400).json({ success: false, message: "Cancelled booking cannot be completed" });
+    }
+    if (booking.status === "completed") {
+      return res.status(400).json({ success: false, message: "Ride is already completed" });
+    }
+
+    if (!booking.hostId && hostId) booking.hostId = hostId;
+    booking.status = "completed";
+    booking.completedAt = new Date();
+    await booking.save();
+
+    if (booking.vehicleId) {
+      await Vehicle.findByIdAndUpdate(booking.vehicleId, { isAvailable: true });
+    }
+
+    res.json({ success: true, booking });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/bookings/:id/feedback", authMiddleware, async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid booking ID" });
+    }
+    const { rating, comment, role: requestedRole } = req.body || {};
+    const parsedRating = Number(rating);
+    if (!Number.isFinite(parsedRating) || parsedRating < 1 || parsedRating > 5) {
+      return res.status(400).json({ success: false, message: "Rating must be between 1 and 5 stars" });
+    }
+    const roundedRating = Math.round(parsedRating);
+    const cleanComment = String(comment || "").trim().slice(0, 500);
+
+    const booking = await Booking.findById(req.params.id);
+    if (!booking) return res.status(404).json({ success: false, message: "Booking not found" });
+    if (booking.status !== "completed") {
+      return res.status(400).json({ success: false, message: "Complete the ride before submitting feedback" });
+    }
+
+    const { isRenter, isHost, hostId } = await resolveBookingParticipant(booking, req.user.id);
+    if (!isRenter && !isHost) {
+      return res.status(403).json({ success: false, message: "Not authorized to submit feedback for this ride" });
+    }
+
+    let role;
+    if (isRenter && isHost) {
+      role = requestedRole === "host_to_renter" ? "host_to_renter" : "renter_to_host";
+    } else {
+      role = isRenter ? "renter_to_host" : "host_to_renter";
+    }
+
+    if (role === "renter_to_host" && booking.renterRatedHost) {
+      return res.status(409).json({ success: false, message: "You already rated this host for this ride" });
+    }
+    if (role === "host_to_renter" && booking.hostRatedRenter) {
+      return res.status(409).json({ success: false, message: "You already rated this renter for this ride" });
+    }
+
+    const targetId = role === "renter_to_host" ? (hostId || booking.hostId) : booking.userId;
+    if (!targetId) {
+      return res.status(400).json({ success: false, message: "Target user could not be identified for feedback" });
+    }
+
+    const [fromUser, toUser] = await Promise.all([
+      User.findById(req.user.id).select("-password"),
+      User.findById(targetId).select("-password")
+    ]);
+
+    const review = await Review.create({
+      bookingId: booking._id,
+      vehicleId: booking.vehicleId,
+      vehicleName: booking.vehicleName || "",
+      fromUserId: req.user.id,
+      fromUserName: fromUser ? fromUser.name : "Velorent Member",
+      toUserId: targetId,
+      toUserName: toUser ? toUser.name : (role === "renter_to_host" ? "Host" : "Renter"),
+      role,
+      rating: roundedRating,
+      comment: cleanComment
+    });
+
+    if (role === "renter_to_host") {
+      booking.renterRatedHost = true;
+      booking.renterToHostRating = roundedRating;
+      booking.renterToHostComment = cleanComment;
+    } else {
+      booking.hostRatedRenter = true;
+      booking.hostToRenterRating = roundedRating;
+      booking.hostToRenterComment = cleanComment;
+    }
+    await booking.save();
+
+    // Recalculate target user's average rating and sync vehicle cards if target is a host
+    const allReviews = await Review.find({ toUserId: targetId }).sort({ createdAt: -1 });
+    const count = allReviews.length;
+    const sum = allReviews.reduce((acc, item) => acc + Number(item.rating || 0), 0);
+    const avg = count > 0 ? Math.round((sum / count) * 10) / 10 : 0;
+
+    await User.findByIdAndUpdate(targetId, { ratingAverage: avg, ratingCount: count });
+    await Vehicle.updateMany({ hostId: targetId }, { hostRatingAverage: avg, hostRatingCount: count });
+
+    res.status(201).json({
+      success: true,
+      booking,
+      review,
+      targetRating: { ratingAverage: avg, ratingCount: count }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get("/api/reviews/user/:userId", async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.userId)) {
+      return res.status(400).json({ success: false, message: "Invalid user ID" });
+    }
+    const [targetUser, reviews] = await Promise.all([
+      User.findById(req.params.userId).select("-password"),
+      Review.find({ toUserId: req.params.userId }).sort({ createdAt: -1 })
+    ]);
+    res.json({
+      success: true,
+      ratingAverage: targetUser ? Number(targetUser.ratingAverage || 0) : 0,
+      ratingCount: targetUser ? Number(targetUser.ratingCount || 0) : reviews.length,
+      reviews: reviews.slice(0, 20)
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -1222,6 +1459,9 @@ async function seedDemoVehicles() {
       rcVerified: true,
       insuranceValid: true,
       hostId: systemUser._id,
+      hostName: systemUser.name,
+      hostRatingAverage: Number(systemUser.ratingAverage || 0),
+      hostRatingCount: Number(systemUser.ratingCount || 0),
       isAvailable: true
     });
   }
@@ -1244,5 +1484,5 @@ if (require.main === module) {
 // Export Express `app` as default so Vercel Express runtime invokes it directly
 app.connectDb = connectDb;
 app.seedDemoVehicles = seedDemoVehicles;
-app.models = { User, Vehicle, Booking, EmailOtp };
+app.models = { User, Vehicle, Booking, EmailOtp, Review };
 module.exports = app;

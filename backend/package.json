@@ -1,6 +1,6 @@
 {
   "name": "velorent-backend",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Production-ready Express + MongoDB backend API for the Velorent vehicle rental Android app",
   "main": "server.js",
   "engines": {

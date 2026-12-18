@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 const mongoose = require("mongoose");
 const app = require("../server");
-const { User, Vehicle, Booking, EmailOtp } = app.models;
+const { User, Vehicle, Booking, EmailOtp, Review } = app.models;
 
 let server;
 let baseUrl;
@@ -15,6 +15,7 @@ const users = [];
 const vehicles = [];
 const bookings = [];
 const otps = [];
+const reviews = [];
 
 function makeId() {
   return new mongoose.Types.ObjectId().toString();
@@ -49,15 +50,18 @@ function patchModels() {
       return rest;
     }
   });
-  User.findByIdAndUpdate = (id, update) => ({
-    select: async () => {
-      const found = users.find((u) => u._id === String(id));
-      if (!found) return null;
+  User.findByIdAndUpdate = (id, update) => {
+    const found = users.find((u) => u._id === String(id));
+    let resObj = null;
+    if (found) {
       Object.assign(found, update);
       const { password, ...rest } = found;
-      return rest;
+      resObj = rest;
     }
-  });
+    const p = Promise.resolve(resObj);
+    p.select = async () => resObj;
+    return p;
+  };
 
   Vehicle.find = (filter = {}) => ({
     sort: async () => vehicles.filter((v) => {
@@ -116,6 +120,14 @@ function patchModels() {
     Object.assign(found, update);
     return found;
   };
+  Vehicle.updateMany = async (filter, update) => {
+    for (const v of vehicles) {
+      if (!filter.hostId || String(v.hostId) === String(filter.hostId)) {
+        Object.assign(v, update);
+      }
+    }
+    return { acknowledged: true };
+  };
 
   Booking.create = async (doc) => {
     const b = { _id: makeId(), ...doc, createdAt: new Date() };
@@ -140,7 +152,19 @@ function patchModels() {
     return p;
   };
   Booking.find = (filter = {}) => ({
-    sort: async () => bookings.filter((b) => String(b.userId) === String(filter.userId))
+    sort: async () => bookings.filter((b) => {
+      if (filter.userId) return String(b.userId) === String(filter.userId);
+      if (Array.isArray(filter.$or)) {
+        return filter.$or.some((cond) => {
+          if (cond.hostId) return String(b.hostId) === String(cond.hostId);
+          if (cond.vehicleId && cond.vehicleId.$in) {
+            return cond.vehicleId.$in.map(String).includes(String(b.vehicleId));
+          }
+          return false;
+        });
+      }
+      return true;
+    })
   });
   Booking.findOne = async (q) => {
     const found = bookings.find(
@@ -148,6 +172,19 @@ function patchModels() {
     );
     return found ? wrapDoc(found, bookings) : null;
   };
+
+  Review.create = async (doc) => {
+    const r = { _id: makeId(), ...doc, createdAt: new Date() };
+    reviews.push(r);
+    return r;
+  };
+  Review.find = (filter = {}) => ({
+    sort: async () => reviews.filter((r) => {
+      if (filter.toUserId && String(r.toUserId) !== String(filter.toUserId)) return false;
+      if (filter.role && r.role !== filter.role) return false;
+      return true;
+    }).reverse()
+  });
 
   EmailOtp.findOne = async (q) => {
     const found = otps.find((o) => o.email === q.email);
@@ -466,7 +503,102 @@ test("Health + Auth + Vehicle + Atomic Booking + Cancel end-to-end flow", async 
   const releasedVehicle = list2.json.vehicles.find((v) => v._id === vehicleId);
   assert.equal(releasedVehicle.isAvailable, true);
 
-  // 10. Forgot password reset + login with new password
+  // 10. Create a second user (Renter) to test Complete Ride + Bidirectional Feedback
+  await req("POST", "/api/auth/send-otp", { name: "Riya Sharma", email: "riya@velorent.in" });
+  const renterSignup = await req("POST", "/api/auth/signup", {
+    name: "Riya Sharma",
+    email: "riya@velorent.in",
+    phone: "9811111111",
+    password: "Password123",
+    otp: lastSentOtp
+  });
+  assert.equal(renterSignup.status, 201);
+  const renterToken = renterSignup.json.user.token;
+
+  const renterOrder = await req("POST", "/api/payments/create-order", {
+    vehicleId,
+    durationType: "daily",
+    durationUnits: 1,
+    pickupTimestampMs: tripPickupMs,
+    dropoffTimestampMs: tripDropoffMs,
+    totalAmount: expectedTotal,
+    idProofType: "PAN",
+    idProofNumber: "ABCDE1234F",
+    hasIdProofPhoto: true
+  }, renterToken);
+  assert.equal(renterOrder.status, 200);
+
+  const renterBook = await req("POST", "/api/bookings", {
+    vehicleId,
+    vehicleName: "Hyundai Ioniq 5",
+    durationType: "daily",
+    durationUnits: 1,
+    pickupDate: "Today, 09:30 AM",
+    dropoffDate: "Tomorrow, 09:30 AM",
+    pickupTimestampMs: tripPickupMs,
+    dropoffTimestampMs: tripDropoffMs,
+    totalAmount: expectedTotal,
+    paymentMethod: "UPI",
+    idProofType: "PAN",
+    idProofNumber: "ABCDE1234F",
+    idProofImageBase64: validPhotoB64
+  }, renterToken);
+  assert.equal(renterBook.status, 201);
+  const completedBookingId = renterBook.json.booking._id;
+
+  // Cannot leave feedback before completing the ride
+  const earlyFeedback = await req("POST", `/api/bookings/${completedBookingId}/feedback`, {
+    rating: 5,
+    comment: "Too early"
+  }, renterToken);
+  assert.equal(earlyFeedback.status, 400);
+
+  // Host can inspect incoming booking on their vehicle
+  const hostBookings = await req("GET", "/api/bookings/host", null, token);
+  assert.equal(hostBookings.status, 200);
+  assert.ok(hostBookings.json.bookings.some((b) => b._id === completedBookingId));
+
+  // Complete ride releases vehicle and unlocks feedback
+  const completed = await req("PATCH", `/api/bookings/${completedBookingId}/complete`, {}, renterToken);
+  assert.equal(completed.status, 200);
+  assert.equal(completed.json.booking.status, "completed");
+
+  const renterFeedback = await req("POST", `/api/bookings/${completedBookingId}/feedback`, {
+    rating: 5,
+    comment: "Super clean EV and smooth handover!"
+  }, renterToken);
+  assert.equal(renterFeedback.status, 201);
+  assert.equal(renterFeedback.json.targetRating.ratingAverage, 5);
+  assert.equal(renterFeedback.json.targetRating.ratingCount, 1);
+
+  // Duplicate feedback blocked with 409
+  const dupFeedback = await req("POST", `/api/bookings/${completedBookingId}/feedback`, {
+    rating: 4,
+    comment: "Duplicate"
+  }, renterToken);
+  assert.equal(dupFeedback.status, 409);
+
+  // Host rates renter back
+  const hostFeedback = await req("POST", `/api/bookings/${completedBookingId}/feedback`, {
+    rating: 4,
+    comment: "Punctual and careful driver"
+  }, token);
+  assert.equal(hostFeedback.status, 201);
+  assert.equal(hostFeedback.json.targetRating.ratingAverage, 4);
+
+  // Vehicle details include updated host rating & recent review
+  const detail = await req("GET", `/api/vehicles/${vehicleId}`);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.json.vehicle.hostRatingAverage, 5);
+  assert.equal(detail.json.reviews.length, 1);
+
+  // Renter profile reflects host feedback rating
+  const renterMe = await req("GET", "/api/auth/me", null, renterToken);
+  assert.equal(renterMe.status, 200);
+  assert.equal(renterMe.json.user.ratingAverage, 4);
+  assert.equal(renterMe.json.user.ratingCount, 1);
+
+  // 11. Forgot password reset + login with new password
   const reset = await req("POST", "/api/auth/forgot-password", {
     email: "aarav@velorent.in",
     phone: "9876500000",

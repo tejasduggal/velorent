@@ -266,7 +266,10 @@ public class HomeActivity extends AppCompatActivity {
             String schedHint = (v.availableFromMs > 0 && v.availableFrom != null && !v.availableFrom.isEmpty())
                     ? " • " + v.availableFrom
                     : "";
-            h.tvBookingMode.setText(v.getBookingTypeLabel() + schedHint);
+            String ratingHint = v.hostRatingCount > 0
+                    ? String.format(Locale.US, " • ★%.1f", v.hostRatingAverage)
+                    : "";
+            h.tvBookingMode.setText(v.getBookingTypeLabel() + schedHint + ratingHint);
 
             h.tvAvailability.setText(v.isAvailable ? R.string.available : R.string.booked);
             h.tvAvailability.setBackgroundResource(v.isAvailable
@@ -312,6 +315,9 @@ public class HomeActivity extends AppCompatActivity {
                 intent.putExtra("pricePerDay", v.pricePerDay);
                 intent.putExtra("pricePerHour", v.pricePerHour);
                 intent.putExtra("securityDeposit", v.securityDeposit);
+                intent.putExtra("hostName", v.hostName);
+                intent.putExtra("hostRatingAverage", v.hostRatingAverage);
+                intent.putExtra("hostRatingCount", v.hostRatingCount);
                 intent.putExtra("imageUrl", v.imageUrl);
                 intent.putExtra("isAvailable", v.isAvailable);
                 intent.putExtra("isOfflineDemo", v.isOfflineDemo);

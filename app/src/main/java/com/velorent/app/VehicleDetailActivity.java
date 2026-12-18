@@ -6,11 +6,14 @@ import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import com.bumptech.glide.Glide;
+import java.util.List;
+import java.util.Locale;
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
@@ -22,17 +25,18 @@ public class VehicleDetailActivity extends AppCompatActivity {
     private boolean isOfflineDemo = false;
     private boolean rcVerified = false;
     private boolean insuranceValid = false;
-    private double pricePerDay, pricePerHour, securityDeposit;
+    private double pricePerDay, pricePerHour, securityDeposit, hostRatingAverage;
     private long availableFromMs, availableToMs;
     private String vehicleId, name, model, category, fuelType, transmission, mileage, city, description, imageUrl;
-    private String pickupAddress, registrationNumber, availableFrom, availableTo, allowedBookingType;
-    private int seats, year;
+    private String pickupAddress, registrationNumber, availableFrom, availableTo, allowedBookingType, hostName;
+    private int seats, year, hostRatingCount;
 
     private ImageView ivImage;
     private TextView tvName, tvCategory, tvLocation, tvAvailability;
     private TextView tvFuel, tvSeats, tvTrans, tvMileage, tvYear, tvCity, tvDescription;
-    private TextView tvPickupAddress, tvAvailabilityWindow, tvBookingMode, tvDeposit, tvRegNumber, tvVerifiedBadge, tvBookingNotice;
+    private TextView tvPickupAddress, tvAvailabilityWindow, tvBookingMode, tvDeposit, tvRegNumber, tvHostRating, tvVerifiedBadge, tvBookingNotice;
     private TextView tvPrice, tvPricePer;
+    private LinearLayout layoutDetailReviews, containerDetailReviews;
     private Button btnDaily, btnHourly, btnBookNow;
 
     @Override
@@ -65,6 +69,9 @@ public class VehicleDetailActivity extends AppCompatActivity {
         pricePerDay = in.getDoubleExtra("pricePerDay", 0);
         pricePerHour = in.getDoubleExtra("pricePerHour", 0);
         securityDeposit = in.getDoubleExtra("securityDeposit", 0);
+        hostName = in.getStringExtra("hostName");
+        hostRatingAverage = in.getDoubleExtra("hostRatingAverage", 0);
+        hostRatingCount = in.getIntExtra("hostRatingCount", 0);
         imageUrl = in.getStringExtra("imageUrl");
         isAvailable = in.getBooleanExtra("isAvailable", true);
         isOfflineDemo = in.getBooleanExtra("isOfflineDemo", false);
@@ -86,10 +93,13 @@ public class VehicleDetailActivity extends AppCompatActivity {
         tvBookingMode = findViewById(R.id.tvDetailBookingMode);
         tvDeposit = findViewById(R.id.tvDetailDeposit);
         tvRegNumber = findViewById(R.id.tvDetailRegNumber);
+        tvHostRating = findViewById(R.id.tvDetailHostRating);
         tvVerifiedBadge = findViewById(R.id.tvDetailVerifiedBadge);
         tvBookingNotice = findViewById(R.id.tvDetailBookingNotice);
         tvPrice = findViewById(R.id.tvDetailPrice);
         tvPricePer = findViewById(R.id.tvDetailPricePer);
+        layoutDetailReviews = findViewById(R.id.layoutDetailReviews);
+        containerDetailReviews = findViewById(R.id.containerDetailReviews);
         btnDaily = findViewById(R.id.btnDailyDetail);
         btnHourly = findViewById(R.id.btnHourlyDetail);
         btnBookNow = findViewById(R.id.btnBookNowDetail);
@@ -185,9 +195,13 @@ public class VehicleDetailActivity extends AppCompatActivity {
                     pricePerDay = v.pricePerDay;
                     pricePerHour = v.pricePerHour;
                     securityDeposit = v.securityDeposit;
+                    hostName = v.hostName;
+                    hostRatingAverage = v.hostRatingAverage;
+                    hostRatingCount = v.hostRatingCount;
                     imageUrl = v.imageUrl;
                     isAvailable = v.isAvailable;
                     bindDetails();
+                    bindReviews(r.body().reviews);
                 }
             }
 
@@ -267,6 +281,12 @@ public class VehicleDetailActivity extends AppCompatActivity {
                 ? "Plate / RC: " + registrationNumber
                 : "Plate / RC: Verified");
 
+        String hName = (hostName != null && !hostName.isEmpty()) ? hostName : "Velorent Host";
+        String hRating = hostRatingCount > 0
+                ? String.format(Locale.US, " • ★ %.1f (%d)", hostRatingAverage, hostRatingCount)
+                : " • New Host";
+        tvHostRating.setText("Host: " + hName + hRating);
+
         boolean verified = rcVerified && insuranceValid;
         tvVerifiedBadge.setText(verified ? "RC & Insured" : "Standard");
         tvVerifiedBadge.setBackgroundResource(verified ? R.drawable.bg_badge_available : R.drawable.bg_chip_active);
@@ -295,5 +315,26 @@ public class VehicleDetailActivity extends AppCompatActivity {
         double activeRate = isDailyMode ? pricePerDay : pricePerHour;
         tvPrice.setText(UiUtils.formatInr(activeRate));
         tvPricePer.setText(isDailyMode ? "per day" : "per hour");
+    }
+
+    private void bindReviews(List<Models.Review> reviews) {
+        containerDetailReviews.removeAllViews();
+        if (reviews == null || reviews.isEmpty()) {
+            layoutDetailReviews.setVisibility(View.GONE);
+            return;
+        }
+        layoutDetailReviews.setVisibility(View.VISIBLE);
+        int limit = Math.min(3, reviews.size());
+        for (int i = 0; i < limit; i++) {
+            Models.Review rev = reviews.get(i);
+            TextView tv = new TextView(this);
+            String who = (rev.fromUserName != null && !rev.fromUserName.isEmpty()) ? rev.fromUserName : "Rider";
+            String msg = (rev.comment != null && !rev.comment.isEmpty()) ? " — \"" + rev.comment + "\"" : "";
+            tv.setText("★ " + rev.rating + " by " + who + msg);
+            tv.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
+            tv.setTextSize(12f);
+            tv.setPadding(0, 4, 0, 6);
+            containerDetailReviews.addView(tv);
+        }
     }
 }
